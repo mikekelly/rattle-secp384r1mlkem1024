@@ -15,20 +15,23 @@ uniform in [1, n − 1]).
 Each of ROUNDS rounds (25 by default):
 - OpenSSL as the client: it generates a key pair; the driver answers its share; OpenSSL
   decapsulates the driver's share to the same 80-byte secret. With one bit of the ciphertext
-  flipped, OpenSSL's secret keeps the same ECDH half and has another ML-KEM half (implicit
-  rejection).
+  flipped, OpenSSL's secret is 80 bytes, keeps the same ECDH half and has another ML-KEM half
+  (implicit rejection). OpenSSL gives no seed for its key pair, so that value is not computed.
 - OpenSSL as the server: the driver makes a client share from random seeds; OpenSSL
-  encapsulates to it; the driver's `finish` gets OpenSSL's secret. With one bit of OpenSSL's
-  ciphertext flipped, the driver's secret keeps the same ECDH half and has another ML-KEM half.
+  encapsulates to it; the driver's `finish` gets OpenSSL's secret. OpenSSL's own ML-KEM-1024
+  key pair from the same seed has the share's encapsulation key; with one bit of OpenSSL's
+  ciphertext flipped, the driver's secret must be the same ECDH half followed by exactly the
+  implicit-rejection secret that that OpenSSL key gives for the flipped ciphertext.
 Then, once, the failures that OpenSSL can be asked about:
 - C2SP CCTV's 1,040 test cases of ML-KEM-1024 encapsulation keys that fail the modulus check
   (1,038 distinct keys), with a valid P-384 point: the driver gives
   `invalid-encapsulation-key`, and OpenSSL refuses the share;
 - Wycheproof's 16 P-384 points that fail validation (off the curve, 7 of them with a
-  coordinate of p or more): in a client share with a valid ML-KEM key, the driver gives
-  `invalid-ecdh-share` and OpenSSL refuses the share or fails to encapsulate; in a server
-  share with a valid ciphertext, the driver's `finish` gives `invalid-ecdh-share` and
-  OpenSSL's decapsulation fails.
+  coordinate of p or more), each in place of a genuine point: in a client share with OpenSSL's
+  first encapsulation key, the driver gives `invalid-ecdh-share` and OpenSSL refuses the share
+  or fails to encapsulate; in a server share with the ciphertext encapsulated to the receiving
+  key pair, the driver's `finish` (with its first client state) gives `invalid-ecdh-share`, and
+  OpenSSL's decapsulation (with its first key pair) fails.
 OpenSSL cannot be asked about a decapsulation key or a private scalar, since it takes no
 private key for this group; tests/vectors.py covers those.
 """
@@ -44,6 +47,13 @@ import driver  # noqa: E402
 from driver import CLIENT_SHARE, INVALID_EK, INVALID_SHARE, N, POINT, SERVER_SHARE, SHARED, Z  # noqa: E402
 
 GROUP = b"SecP384r1MLKEM1024"
+OSSL_PARAM_OCTET_STRING = 5
+
+
+class OsslParam(ctypes.Structure):
+    """OpenSSL's OSSL_PARAM, for passing ML-KEM's seed to its key generation."""
+    _fields_ = [("key", ctypes.c_char_p), ("data_type", ctypes.c_uint), ("data", ctypes.c_void_p),
+                ("data_size", ctypes.c_size_t), ("return_size", ctypes.c_size_t)]
 
 
 class LibCrypto:
@@ -74,6 +84,7 @@ class LibCrypto:
         sig("EVP_PKEY_encapsulate", ctypes.c_int, vp, cp, psz, cp, psz)
         sig("EVP_PKEY_decapsulate_init", ctypes.c_int, vp, vp)
         sig("EVP_PKEY_decapsulate", ctypes.c_int, vp, cp, psz, cp, sz)
+        sig("EVP_PKEY_CTX_set_params", ctypes.c_int, vp, ctypes.POINTER(OsslParam))
         sig("CRYPTO_free", None, vp, cp, ctypes.c_int)
         sig("ERR_clear_error", None)
         if c.OpenSSL_version_num() < 0x30500000:
@@ -90,6 +101,23 @@ class LibCrypto:
         if not ok:
             raise SystemExit("FAIL: OpenSSL's key generation failed")
         return key.value, self.share(key.value)
+
+    def mlkem1024_from_seed(self, seed):
+        """OpenSSL's own ML-KEM-1024 key pair from the 64-byte seed d ‖ z (FIPS 203's
+        ML-KEM.KeyGen_internal), as its "seed" key-generation parameter gives it."""
+        c = self.c
+        buf = ctypes.create_string_buffer(seed, len(seed))
+        params = (OsslParam * 2)()
+        params[0] = OsslParam(b"seed", OSSL_PARAM_OCTET_STRING, ctypes.cast(buf, ctypes.c_void_p), len(seed),
+                              ctypes.c_size_t(-1).value)
+        ctx = c.EVP_PKEY_CTX_new_from_name(None, b"ML-KEM-1024", None)
+        key = ctypes.c_void_p()
+        ok = (ctx and c.EVP_PKEY_keygen_init(ctx) == 1 and c.EVP_PKEY_CTX_set_params(ctx, params) == 1
+              and c.EVP_PKEY_generate(ctx, ctypes.byref(key)) == 1)
+        c.EVP_PKEY_CTX_free(ctx)
+        if not ok:
+            raise SystemExit("FAIL: OpenSSL's ML-KEM-1024 key generation from a seed failed")
+        return key.value
 
     def share(self, key):
         p = ctypes.POINTER(ctypes.c_ubyte)()
@@ -130,15 +158,15 @@ class LibCrypto:
             return None
         return ct.raw[:ct_len.value], ss.raw[:ss_len.value]
 
-    def decapsulate(self, key, server_share):
+    def decapsulate(self, key, server_share, size=SHARED):
         """The secret, or None if the decapsulation itself fails; a failure to set it up stops
         the test."""
         c = self.c
         ctx = c.EVP_PKEY_CTX_new_from_pkey(None, key, None)
         if not ctx or c.EVP_PKEY_decapsulate_init(ctx, None) != 1:
             raise SystemExit("FAIL: OpenSSL could not set up a decapsulation")
-        ss_len = ctypes.c_size_t(SHARED)
-        ss = ctypes.create_string_buffer(SHARED)
+        ss_len = ctypes.c_size_t(size)
+        ss = ctypes.create_string_buffer(size)
         ok = c.EVP_PKEY_decapsulate(ctx, ss, ctypes.byref(ss_len), server_share, len(server_share)) == 1
         c.EVP_PKEY_CTX_free(ctx)
         if not ok:
@@ -175,22 +203,29 @@ def main():
     randomness = [(rng.randbytes(32), rng.randrange(1, N)) for _ in keys]
     answers = driver.answers(binary, [f"server {share.hex()} {m.hex()} {driver.scalar(y)}"
                                       for (_, share), (m, y) in zip(keys, randomness)])
+    first_reply = None   # the driver's server share to OpenSSL's first key pair
     for i, ((key, _), answer) in enumerate(zip(keys, answers)):
         fields = answer.split()
         if len(fields) != 2 or len(fields[0]) != 2 * SERVER_SHARE:
             expect(f"round {i}: the driver answers OpenSSL's share", answer, "a server share and a secret")
             continue
         server_share, shared = (bytes.fromhex(f) for f in fields)
+        if i == 0:
+            first_reply = server_share
         expect(f"round {i}: OpenSSL decapsulates the driver's share", ssl.decapsulate(key, server_share), shared)
+        # OpenSSL gives no seed for its key pair, so the implicit-rejection secret cannot be
+        # computed here: this checks its length, that the ECDH half is kept and that the ML-KEM
+        # half changes. The other direction, below, checks the exact value.
         rejected = ssl.decapsulate(key, flip(server_share))
         expect(f"round {i}: implicit rejection in OpenSSL changes the ML-KEM half only",
-               (rejected[:Z], rejected[Z:] != shared[Z:]) if rejected else None, (shared[:Z], True))
+               (len(rejected), rejected[:Z], rejected[Z:] != shared[Z:]) if rejected else None,
+               (SHARED, shared[:Z], True))
 
     # OpenSSL as the server.
     seeds = [(rng.randbytes(64), rng.randrange(1, N)) for _ in range(rounds)]
     ours = [a.split() for a in driver.answers(binary, [f"client {s.hex()} {driver.scalar(d)}" for s, d in seeds])]
     replies, requests = [], []
-    for i, fields in enumerate(ours):
+    for i, ((seed, _), fields) in enumerate(zip(seeds, ours)):
         if len(fields) != 2:
             expect(f"round {i}: the driver makes a client share", " ".join(fields), "a share and a private state")
             continue
@@ -204,14 +239,21 @@ def main():
         if reply is None:
             failures.append((f"round {i}: OpenSSL encapsulates to the driver's share", "a reply", None))
             continue
-        replies.append((i, share_hex, private_hex, reply))
-        requests += [f"finish {private_hex} {reply[0].hex()}", f"finish {private_hex} {flip(reply[0]).hex()}"]
+        # OpenSSL's own ML-KEM-1024 key pair from the same seed: its encapsulation key must be
+        # the share's, and it gives the exact implicit-rejection secret of a flipped ciphertext.
+        mlkem_key = ssl.mlkem1024_from_seed(seed)
+        expect(f"round {i}: OpenSSL's ML-KEM-1024 key from the seed is the share's",
+               ssl.share(mlkem_key).hex(), share_hex[2 * POINT:])
+        flipped = flip(reply[0])
+        rejection = ssl.decapsulate(mlkem_key, flipped[POINT:], driver.K)
+        ssl.c.EVP_PKEY_free(mlkem_key)
+        replies.append((i, share_hex, private_hex, reply, rejection))
+        requests += [f"finish {private_hex} {reply[0].hex()}", f"finish {private_hex} {flipped.hex()}"]
     finished = driver.answers(binary, requests)
-    for (i, _, _, (server_share, shared)), (good, bad) in zip(replies, zip(finished[0::2], finished[1::2])):
+    for (i, _, _, (server_share, shared), rejection), (good, bad) in zip(replies, zip(finished[0::2], finished[1::2])):
         expect(f"round {i}: the driver's finish of OpenSSL's reply", good, shared.hex())
-        expect(f"round {i}: implicit rejection in the driver changes the ML-KEM half only",
-               (bad[:2 * Z], len(bad) == 2 * SHARED and bad[2 * Z:] != shared.hex()[2 * Z:]),
-               (shared.hex()[:2 * Z], True))
+        expect(f"round {i}: implicit rejection: the driver's secret is the ECDH half and OpenSSL's "
+               "ML-KEM-1024 rejection secret", bad, (shared[:Z] + rejection).hex() if rejection else None)
 
     # Failures that OpenSSL can be asked about.
     key0, good_share = keys[0]
@@ -226,17 +268,20 @@ def main():
         if peer:
             ssl.c.EVP_PKEY_free(peer)
 
+    # Each invalid point in place of a genuine one: in a client share with OpenSSL's first
+    # encapsulation key; in a server share with the ciphertext that was encapsulated to that
+    # same key pair (for OpenSSL's decapsulation with it) or to the driver's first client share
+    # (for the driver's finish with its private state).
     bad_points = [t for t in driver.wycheproof_p384() if t["result"] == "invalid"]
-    if not replies:
-        failures.append(("the checks below need a round with OpenSSL as the server", "one", None))
+    if not replies or first_reply is None:
+        failures.append(("the checks below need the first round each way", "both", None))
     else:
-        # The driver's private state, and the ciphertext that OpenSSL sent it, from the first round
-        # that got that far.
-        private_hex, server_ct = replies[0][2], replies[0][3][0][POINT:]
+        private_hex, driver_ct = replies[0][2], replies[0][3][0][POINT:]
+        openssl_ct = first_reply[POINT:]
         requests = []
         for t in bad_points:
             requests += [f"server {t['public']}{ek.hex()} {m.hex()} {t['private48']}",
-                         f"finish {private_hex} {t['public']}{server_ct.hex()}"]
+                         f"finish {private_hex} {t['public']}{driver_ct.hex()}"]
         have = driver.answers(binary, requests)
         for t, (server_answer, finish_answer) in zip(bad_points, zip(have[0::2], have[1::2])):
             name = f"Wycheproof P-384 {t['tcId']}"
@@ -248,7 +293,7 @@ def main():
                 ssl.c.EVP_PKEY_free(peer)
             expect(f"{name} in a server share: the driver", finish_answer, INVALID_SHARE)
             expect(f"{name} in a server share: OpenSSL's decapsulation fails",
-                   ssl.decapsulate(key0, bytes.fromhex(t["public"]) + server_ct), None)
+                   ssl.decapsulate(key0, bytes.fromhex(t["public"]) + openssl_ct), None)
 
     for key, _ in keys:
         ssl.c.EVP_PKEY_free(key)

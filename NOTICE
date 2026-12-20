@@ -23,6 +23,7 @@ Test vectors (SOURCES.md gives URLs, commits and hashes)
   - testdata/acvp: from the National Institute of Standards and Technology's ACVP-Server,
     unchanged. Its notice is in third_party/acvp/NOTICE.txt.
   - testdata/cavp: from the National Institute of Standards and Technology's CAVP, unchanged.
+    NIST's distribution statement for it is in third_party/nist/NOTICE.txt.
   - testdata/wycheproof: C2SP Wycheproof, Copyright 2016-2026 The Wycheproof Authors.
     Apache License 2.0: third_party/wycheproof/LICENSE.
   - testdata/cctv/modulus-ML-KEM-1024.txt.gz: C2SP CCTV, CC0 1.0. testdata/cctv/PROVENANCE.md

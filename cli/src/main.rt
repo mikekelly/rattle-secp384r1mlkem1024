@@ -1,8 +1,8 @@
 //! A test driver for `secp384r1mlkem1024`, as a proved program: its verdict covers this file and
 //! every function that it calls in `secp384r1mlkem1024`, and through it in `mlkem`, `sha3`,
 //! `keccak` and `p384`, down to the executable. It is `#![never_panics]`: no input makes it
-//! panic, so a malformed one has to be caught and answered with exit status 2. It promises
-//! nothing about what it prints: the tests check that.
+//! panic. That it answers a malformed line with exit status 2, and everything it prints, are
+//! not proved: the tests check them.
 //!
 //! Each line of input is one request, and gets one line of output:
 //! - `client SEED SECRET`: SEED is ML-KEM-1024's d ‖ z (64 bytes) and SECRET the client's P-384

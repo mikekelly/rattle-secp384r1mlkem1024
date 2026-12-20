@@ -14,7 +14,8 @@ each matches the hash that the component repository records.
   https://csrc.nist.gov/CSRC/media/Projects/Cryptographic-Algorithm-Validation-Program/documents/components/ecccdhtestvectors.zip
   (`KAS_ECC_CDH_PrimitiveTest.txt`, the ECC CDH primitive tests; the tests use its P-384
   section), by way of rattle-p384's `testdata/cavp/`. From the National Institute of
-  Standards and Technology.
+  Standards and Technology; NIST's distribution statement for it is in
+  `third_party/nist/NOTICE.txt`.
 - `testdata/wycheproof/ecdh_secp384r1_ecpoint_test.json`: C2SP Wycheproof,
   https://github.com/C2SP/wycheproof, commit cb2308fa39a7, `testvectors_v1/` (by way of
   rattle-p384). Apache License 2.0: `third_party/wycheproof/LICENSE`.

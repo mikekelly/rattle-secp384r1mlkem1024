@@ -52,13 +52,22 @@ def scalar(d):
 
 def acvp_mlkem1024():
     """NIST ACVP's ML-KEM-1024 tests: (function, test) pairs, keyGen's function being 'keyGen',
-    with the hex in lower case."""
+    with the hex in lower case: 25 keyGen and 25 encapsulation tests, and 10 each of
+    decapsulation, decapsulationKeyCheck and encapsulationKeyCheck, half of each passing."""
     out = []
     for name in ("acvp/ML-KEM-keyGen-FIPS203-internalProjection.json",
                  "acvp/ML-KEM-encapDecap-FIPS203-internalProjection.json"):
         for group in load_json(name)["testGroups"]:
             if group["parameterSet"] == "ML-KEM-1024":
                 out += [(group.get("function", "keyGen"), t) for t in group["tests"]]
+    counts = {}
+    for f, t in out:
+        key = (f, t.get("testPassed"))
+        counts[key] = counts.get(key, 0) + 1
+    assert counts == {("keyGen", None): 25, ("encapsulation", None): 25,
+                      ("decapsulation", True): 5, ("decapsulation", False): 5,
+                      ("decapsulationKeyCheck", True): 5, ("decapsulationKeyCheck", False): 5,
+                      ("encapsulationKeyCheck", True): 5, ("encapsulationKeyCheck", False): 5}, counts
     return [(f, {k: v.lower() if isinstance(v, str) else v for k, v in t.items()}) for f, t in out]
 
 
@@ -86,10 +95,19 @@ def cavp_p384():
 
 def wycheproof_p384():
     """Wycheproof's ECDH tests on secp384r1 with raw points, those whose public key is 97
-    octets (787 of 790: a key of another length cannot be in a share of this group). Private
-    keys are given as 48 octets."""
-    tests = [t for group in load_json("wycheproof/ecdh_secp384r1_ecpoint_test.json")["testGroups"]
-             for t in group["tests"] if len(t["public"]) == 2 * POINT]
+    octets: 787 of 790 (a key of another length cannot be in a share of this group), 771 valid
+    and 16 invalid, all beginning with 04; the invalid ones are off the curve, 7 of them with a
+    coordinate of p or more. Every private key is in [1, n − 1], and is given as 48 octets."""
+    every = [t for group in load_json("wycheproof/ecdh_secp384r1_ecpoint_test.json")["testGroups"]
+             for t in group["tests"]]
+    tests = [t for t in every if len(t["public"]) == 2 * POINT]
+    p = 2 ** 384 - 2 ** 128 - 2 ** 96 + 2 ** 32 - 1
+    invalid = [t for t in tests if t["result"] == "invalid"]
+    assert len(every) == 790 and len(tests) == 787, (len(every), len(tests))
+    assert sum(t["result"] == "valid" for t in tests) == 771 and len(invalid) == 16
+    assert all(t["public"][:2] == "04" for t in tests)
+    assert sum(int(t["public"][2:98], 16) >= p or int(t["public"][98:], 16) >= p for t in invalid) == 7
+    assert all(0 < int(t["private"], 16) < N for t in tests)
     for t in tests:
         t["private48"] = scalar(int(t["private"], 16))
     return tests
@@ -98,4 +116,6 @@ def wycheproof_p384():
 def cctv_modulus1024():
     """C2SP CCTV's ML-KEM-1024 encapsulation keys that fail FIPS 203's modulus check."""
     with gzip.open(os.path.join(TESTDATA, "cctv/modulus-ML-KEM-1024.txt.gz"), "rt") as f:
-        return [line.strip().lower() for line in f if line.strip()]
+        keys = [line.strip().lower() for line in f if line.strip()]
+    assert len(keys) == 1040 and len(set(keys)) == 1038 and all(len(k) == 2 * EK for k in keys)
+    return keys

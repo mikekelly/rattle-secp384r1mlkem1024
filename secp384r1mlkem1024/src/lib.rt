@@ -19,7 +19,13 @@
 //! contracts that say exactly what they write in terms of those values. The contracts here
 //! quantify over ML-KEM-1024's outputs. Each states the P-384 parts twice: unconditionally,
 //! by rattle-p384's specification of its code (`public_key_rcb`, `ecdh_rcb`), and by its P-384
-//! twin given `RcbLaws`, the RCB formulas' theorem, which rattle-p384 states and does not prove.
+//! twin given `RcbLaws` (rattle-p384's p384/lemmas/Twin.antt): that the RCB formulas, as
+//! transcribed there, on coordinates below p, compute the twin's affine group law, in its
+//! representation, with coordinates below p, and that the sum is a point of the curve. That
+//! asks more than the RCB paper's completeness theorem, and rattle-p384 does not prove it. The
+//! twin computes dQ by a 4-bit window, which is SEC 1's dQ given `GroupLaws` (closure and
+//! associativity of the affine addition), which rattle-p384 does not prove either and no clause
+//! here assumes.
 
 #![targets("x86_64-linux")]
 #![total]

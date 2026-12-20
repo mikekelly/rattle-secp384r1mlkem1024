@@ -3,11 +3,13 @@
 SecP384r1MLKEM1024, the hybrid key exchange of [RFC 10024](https://www.rfc-editor.org/rfc/rfc10024.html)
 §4 for TLS 1.3 (NamedGroup 0x11ED), in [Rattle](https://github.com/anthropics/rattle), built on
 two other Rattle libraries: rattle-p384's P-384 ECDH and
-[rattle-mlkem](https://github.com/mikekelly/rattle-mlkem)'s ML-KEM-1024. Its contracts state the
-layout of every share and of the shared secret, the P-384 halves as functions of the inputs
-(by rattle-p384's specification of its code, and by its P-384 twin given a hypothesis that
-rattle-p384 states and does not prove), and each outcome, and are proved in AnTT, Rattle's
-proof assistant. RFC 10024 registers this group as "Recommended: N" (§7.3); its sibling
+[rattle-mlkem](https://github.com/mikekelly/rattle-mlkem)'s ML-KEM-1024. Its contracts, proved
+in AnTT, Rattle's proof assistant, state where each part of the shares and of the shared
+secret lies and how long it is, the P-384 parts as functions of the inputs (by rattle-p384's
+specification of its code, and by its P-384 twin given a hypothesis that rattle-p384 states and
+does not prove), and each outcome. ML-KEM-1024 has no functional contract yet, so of its parts
+the public contracts say only that some value of the right length is there; that it is what
+ML-KEM-1024 wrote rests on the internal contracts and on reading a few lines of code. RFC 10024 registers this group as "Recommended: N" (§7.3); its sibling
 X25519MLKEM768 is the recommended one.
 
 ```rust
@@ -60,9 +62,8 @@ contracts are functional, independent of ML-KEM-1024's.
 §7.4.2 points to SP 800-56A, whose key pairs have a secret in [1, n − 1], and rattle-p384
 refuses any other. A caller that draws d uniformly from that range never sees
 `InvalidEcdhSecret` from `client_share`; one that draws 48 random octets does with
-probability about 2^−194. Rather than panic, or reduce d
-modulo n, which would bias it, `client_share` reports it, with all-zero outputs, so that the
-caller draws again. In `server_respond` and `client_finish` the secret is the party's own
+probability about 2^−194. Rather than panic, or reduce d modulo n, which would bias it,
+`client_share` reports it, with all-zero outputs, so that the caller draws again. In `server_respond` and `client_finish` the secret is the party's own
 state, so a refused one is an internal error, not the peer's fault: `client_finish` checks its
 own secret, by computing its public key, only when ECDH fails, to tell the two apart.
 
@@ -100,10 +101,13 @@ on whether a ciphertext was genuine.
   randomness in the generation of KEM ciphertexts", and RFC 10024 §6 points out that the
   client recovers `m` exactly, so `m` discloses whatever it reveals about the generator. And
   generate the ML-KEM and P-384 inputs independently of each other: RFC 9954 §3.2 says
-  "key_exchange values for different algorithms MUST be generated independently".
-- **`private` is secret, short-lived, handshake-local state.** It is not a wire format. Keep it
-  only for its own handshake, until `client_finish`, and wipe it then, or when the handshake
-  is abandoned or restarted (as after a HelloRetryRequest); wipe the seeds, `m` and the P-384
+  "key_exchange values for different algorithms MUST be generated independently". RFC 9846
+  §4.3.8 forbids reusing a key share for several connections.
+- **`private` is secret, short-lived, handshake-local state.** It is not a wire format. Wipe
+  it once its share has been consumed (by `client_finish`) or abandoned, including when a
+  HelloRetryRequest requires replacing the share, as one with a `key_share` extension does.
+  Retain it for a share that must be repeated in a retried ClientHello, as after a
+  HelloRetryRequest without one (RFC 9846 §4.2.2, §4.3.8). Wipe the seeds, `m` and the P-384
   secrets as soon as they have been used, and the shared secret once the key schedule has
   taken it. The library does not wipe the caller's buffers, and leaves copies of secrets in
   its own stack frames (the decapsulation key in `client_share` and `client_finish`, the
@@ -153,30 +157,44 @@ outputs as parameters, and their contracts fix every byte and the outcome in ter
 The public contracts therefore say nothing of ML-KEM-1024's values: not that a valid exchange
 succeeds, nor that the two sides agree.
 
-**Two clauses for P-384.** rattle-p384's contracts state its results twice. Unconditionally,
-they are `public_key_rcb` and `ecdh_rcb` (rattle-p384's `p384/specs/Ecdh.antt`): its P-384
-twin's key generation and ECDH, with the scalar multiplication done as its code does it, by the
-complete formulas of Renes, Costello and Batina (RCB) in projective coordinates. Given
-`RcbLaws` (`p384/lemmas/Twin.antt` there: one RCB addition or doubling of points of the curve
-gives their sum or double under the twin's affine group law, the RCB paper's theorem), they are
-the twin's own `public_key` and `ecdh`: SP 800-56A's key pair and CDH primitive with SEC 1's
-encodings and SP 800-186's validation. rattle-p384 does **not** prove `RcbLaws`; it gives as
-evidence 815 inputs on which both forms agree. Every contract here has the same two clauses:
-`value`, with `public_key_rcb` and `ecdh_rcb`, which holds unconditionally, and `twin`, of the
-form `RcbLaws → …` with the twin's functions, which holds if the RCB theorem does.
-[docs/DESIGN.md](docs/DESIGN.md) reads each requirement of the RFCs against the code, and gives
-the contracts in full.
+**What the P-384 parts mean: three levels.** rattle-p384 states what its functions compute at
+three levels, proving the first outright and the other two from hypotheses that it does
+**not** prove:
+
+| Statement | Status |
+|---|---|
+| `public_key` and `ecdh` compute `public_key_rcb` and `ecdh_rcb` (rattle-p384's `p384/specs/Ecdh.antt`): its P-384 twin's key generation and ECDH, with the scalar multiple computed as the code computes it, a 4-bit window over the complete formulas of Renes, Costello and Batina (RCB) in projective coordinates | Proved, unconditionally |
+| Those are the twin's own `public_key` and `ecdh` (`p384spec/specs/P384.antt`): SP 800-56A's key pair and CDH primitive with SEC 1's encodings and SP 800-186's validation, the scalar multiple computed by a 4-bit window over the affine group law | Proved, given `RcbLaws` (`p384/lemmas/Twin.antt`) |
+| The twin's 4-bit window computes dQ as SEC 1 §2.2.1 defines it, Q added to itself d times | Proved, given `GroupLaws` (`p384spec/lemmas/Window.antt`, theorem `window-is-mul`): closure and associativity of the twin's affine addition on points of the curve |
+
+`RcbLaws` asks more than the RCB paper proves. Renes, Costello and Batina (EUROCRYPT 2016,
+ePrint 2015/1060) argue in §3, from Bosma and Lenstra's Theorem 2, that their addition law is
+complete on curves with no point of order 2, such as P-384, and give its a = −3 form as
+Algorithms 4 and 6. `RcbLaws` asks further that the chains as transcribed in rattle-p384
+compute that law, that the results are in the twin's representation (X/Z and Y/Z the
+canonical residues, or (0 : Y : 0) with Y ≠ 0 for the point at infinity), that every
+coordinate is below p, and that the sum is a point of the curve (closure). rattle-p384's
+evidence is 815 inputs on which both forms agree and 14 instances of the hypothesis's
+conclusion, by `refl`, and an independent review's checks outside AnTT: evidence, not proof.
+
+The contracts of `combine` and of the three exchange functions each have two clauses: `value`,
+with `public_key_rcb` and `ecdh_rcb`, which holds unconditionally, and `twin`, of the form
+`RcbLaws → …` with the twin's functions, which holds if `RcbLaws` does. (`alert`'s contract is
+one clause.) No clause here assumes `GroupLaws`; it matters only to read the twin's answer as
+SEC 1's dQ. [docs/DESIGN.md](docs/DESIGN.md) reads each requirement of the RFCs against the
+code, and gives the contracts in full.
 
 | Claim | Status | Where |
 |---|---|---|
 | `combine::client_share`: `(result, share.new, private.new) ≡ specs.client_share (public_key_rcb d) ek dk d`: if rattle-p384 refuses d, `InvalidEcdhSecret` with both outputs all zero; else `Success`, with `share` = Q ‖ ek and `private` = d ‖ dk, Q being d's public key | **Proved**; the `twin` clause, with the twin's `public_key`, given `RcbLaws` | `secp384r1mlkem1024/src/combine.rt`, `secp384r1mlkem1024/specs/Lib.antt` |
 | `combine::server_respond`: `(result, server_share.new, shared.new) ≡ specs.server_respond (public_key_rcb y) (ecdh_rcb y (take 97 client_share)) accepted ct k`. That is: if y is refused, `InvalidEcdhSecret`; else if ECDH with the client's point fails, `InvalidEcdhShare`; else if `accepted` is false, `InvalidEncapsulationKey`, each with both outputs all zero; else `Success`, with `server_share` = Q' ‖ ct and `shared` = Z ‖ k | **Proved**; the `twin` clause given `RcbLaws` | the same |
 | `combine::client_finish`: `(result, shared.new) ≡ specs.client_finish (public_key_rcb d) (ecdh_rcb d (take 97 server_share)) accepted k`, d being `take 48 private`: if ECDH with the server's point succeeds, `Success` with `shared` = Z ‖ k, or `InvalidDecapsulationKey` if `accepted` is false; if it fails, `InvalidEcdhSecret` if d is refused and `InvalidEcdhShare` if not; every failure with `shared` all zero | **Proved**; the `twin` clause given `RcbLaws` | the same |
-| The three exchange functions: the same contracts, for some ML-KEM-1024 outputs of the right lengths (an existential: `(ek dk : List ℕ) × (length ek ≡ 1568) × ...`). So, with no condition on ML-KEM-1024: the P-384 halves, and the outcomes `InvalidEcdhSecret` and `InvalidEcdhShare` exactly when rattle-p384 refuses; the layout; every failure leaves the outputs all zero; `server_respond` never returns `InvalidDecapsulationKey`, nor `client_finish` `InvalidEncapsulationKey`, nor `client_share` either ML-KEM error | **Proved**; the `twin` clauses given `RcbLaws` | `secp384r1mlkem1024/src/lib.rt` |
-| The local `ek`, `dk` and `ct` arrays hold the intended parts just before the ML-KEM-1024 calls: `ek ≡ drop 97 client_share`, `dk ≡ drop 48 private`, `ct ≡ drop 97 server_share` | **Proved**, by a `prove!` before each call (checked, but not part of the contract). That the calls receive those arrays, and that their outputs are forwarded to `combine`, is by inspection of the short bodies, and by the tests | `secp384r1mlkem1024/src/lib.rt` |
+| The three exchange functions: the same contracts, for some ML-KEM-1024 outputs of the right lengths (an existential: `(ek dk : List ℕ) × (length ek ≡ 1568) × ...`). So, with no condition on ML-KEM-1024: the P-384 halves, and the outcomes `InvalidEcdhSecret` and `InvalidEcdhShare` exactly when rattle-p384 refuses; the layout; every failure leaves the outputs all zero; `server_respond` never returns `InvalidDecapsulationKey`, nor `client_finish` `InvalidEncapsulationKey`, nor `client_share` either ML-KEM error, so `client_share` returns `Success` whenever rattle-p384 accepts its secret. They do not say that the existential values are ML-KEM-1024's outputs, nor that a valid exchange succeeds: a `server_respond` or `client_finish` that reported its ML-KEM error whenever P-384 succeeded would meet them | **Proved**; the `twin` clauses given `RcbLaws` | `secp384r1mlkem1024/src/lib.rt` |
+| The local `ek`, `dk` and `ct` arrays hold the intended parts just before the ML-KEM-1024 calls: `ek ≡ drop 97 client_share`, `dk ≡ drop 48 private`, `ct ≡ drop 97 server_share` | **Proved**, by a `prove!` before the ML-KEM-1024 call in `server_respond` and in `client_finish` (checked, but not part of the contract; `client_share` passes `mlkem_seed` on unchanged, and needs none). That the calls receive those arrays, and that their outputs are forwarded to `combine`, is by inspection of the short bodies, and by the tests | `secp384r1mlkem1024/src/lib.rt` |
 | `alert`: `result ≡ specs.alert outcome`: none, 80, 47, 47 and 80 as in the table above. The driver prints alerts only for failures, so `alert(Success)` is proved but never run | **Proved** | `secp384r1mlkem1024/src/lib.rt` |
 | All of `secp384r1mlkem1024` is `#[total]` but the three exchange functions, which are `#[partial]` and `#[never_panics]` as rattle-mlkem's are (its SampleNTT loop has no proved bound): no panic, every index in bounds, no overflow | **Proved** | `secp384r1mlkem1024/` |
-| `RcbLaws`, on which every `twin` clause rests | **Not proved** (rattle-p384's statement of the RCB theorem; see its README) | rattle-p384 |
+| `RcbLaws`, on which every `twin` clause rests: more than the RCB paper's theorem (the transcription, the representation, the bounds, closure) | **Not proved** (see rattle-p384's README) | rattle-p384 |
+| `GroupLaws`, on which reading the twin's window as SEC 1's dQ rests; no clause here assumes it | **Not proved** (see rattle-p384's README) | rattle-p384 |
 | The test driver, linked with the libraries, is a whole program whose MIR has no undefined behavior for any input and never panics (`#![never_panics]`), and whose executable refines that MIR: every fair run of the executable corresponds to a fair run of the MIR, unless the process is killed | **Proved**: the driver's verdict | `cli/` |
 | What ML-KEM-1024 gives is FIPS 203's: its ek, dk, ciphertext and secret, so the ML-KEM halves of the shares and of the secret, and its acceptance of a key, which is FIPS 203 §7.2's for an encapsulation key, and for a decapsulation key FIPS 203 §7.3's narrowed by rattle-mlkem's stricter import policy (a coefficient of s or t not below q is rejected). And the three exchange functions pass ML-KEM-1024's outputs to `combine` unchanged | **Tested only** | `tests/` |
 | The driver parses requests, prints answers, exits 2 at a malformed request and 1 at input that is not UTF-8 | **Tested only** | `tests/` |
@@ -186,11 +204,15 @@ the contracts in full.
 ### The tests
 
 All run on the verified driver, and all pass. The counts are of driver requests or checks.
+Each test reader asserts the counts and kinds of its vectors given here, so a smaller corpus
+fails rather than passing with less coverage.
 
-- `tests/vectors.py`, 2,771 requests: known answers assembled from the components' published
-  vectors, since RFC 10024 publishes none. Each case pairs an ML-KEM-1024 vector with a P-384
-  one, and the hybrid must give their concatenation in RFC 10024's order for this group, or
-  the right outcome.
+- `tests/vectors.py`, 2,785 requests (2,783 distinct): known answers assembled from the
+  components' published vectors, since RFC 10024 publishes none. Each case pairs an
+  ML-KEM-1024 vector with a P-384 one, and the hybrid must give their concatenation in RFC
+  10024's order for this group, or the right outcome. 2,000 requests are compared with an
+  answer known in full; 785, where the vectors do not give every byte, in part (the length and
+  the bytes that they give), as said below.
   - NIST ACVP's ML-KEM-1024 keyGen (25), encapsulation (25, each also finished by the client)
     and decapsulation tests (10, five of them implicit rejection), paired with NIST CAVP's 25
     P-384 ECC CDH tests, which give the CAVS's public key, the IUT's key pair and their shared
@@ -198,8 +220,12 @@ All run on the verified driver, and all pass. The counts are of driver requests 
   - ACVP's key-check tests (10 and 10): the invalid keys must give `InvalidEncapsulationKey` or
     `InvalidDecapsulationKey`. For the valid ones the vectors give no ciphertext or `m`, so
     only the lengths and the P-384 parts of the outputs are compared.
-  - The private key's range: d = 1 and n − 1 give the public keys G and −G; d = 0, n, n + 1
-    and 2^384 − 1 give `InvalidEcdhSecret` from all three requests (14 requests).
+  - The private key's range: d = 1 and n − 1 give the public keys G and −G (the point and the
+    private state's first 48 bytes compared); d = 0, n, n + 1 and 2^384 − 1 give
+    `InvalidEcdhSecret` from all three requests (14 requests).
+  - The point's format octet: a point of 97 octets whose first octet is 00, 02, 03, 05, 06, 07
+    or ff in place of 04, and nothing else wrong, gives `InvalidEcdhShare` on either side (14
+    requests). Every Wycheproof point used here begins with 04.
   - Wycheproof's ECDH tests on secp384r1 with raw points, the 787 of 97 octets (the other 3
     cannot be in a share of this group), as the client's point and as the server's (1,574
     requests), including the 16 that fail validation (off the curve, 7 with a coordinate of p
@@ -209,25 +235,30 @@ All run on the verified driver, and all pass. The counts are of driver requests 
   - C2SP CCTV's 1,040 test cases of ML-KEM-1024 encapsulation keys that fail the modulus check
     (1,038 distinct keys) must give `InvalidEncapsulationKey`.
   - rattle-mlkem's stricter import of a decapsulation key, through the hybrid: a coefficient
-    of s, or of t (with H(ek) recomputed), set to 3328 is accepted, and set to 3329 gives
-    `InvalidDecapsulationKey` (4 requests).
+    of s, or of t (with H(ek) recomputed), set to 3328 is accepted (the length and the ECDH
+    half compared), and set to 3329 gives `InvalidDecapsulationKey` (4 requests).
   - 34 requests check the precedence: an invalid point before an invalid ML-KEM key on either
     side, and an invalid private key before both.
 
   This is the component cross-check: against the vectors that the components are tested with,
   rather than against their drivers, so that the expected values are published ones and the
   test needs nothing outside this repository.
-- `tests/openssl.py`, 2,244 checks: interoperability with OpenSSL 3.5.5's SecP384r1MLKEM1024,
+- `tests/openssl.py`, 2,269 checks: interoperability with OpenSSL 3.5.5's SecP384r1MLKEM1024,
   driven through libcrypto's EVP API with ctypes, as OpenSSL's TLS code uses it. 25 rounds
-  each way: OpenSSL as the client, decapsulating the driver's server share to the same 80
-  bytes; OpenSSL as the server, encapsulating to the driver's share, whose secret the driver's
-  `finish` recovers; and with a bit of the ciphertext flipped, each side keeps the ECDH half
-  and gets another ML-KEM half. Then the failures that OpenSSL can be asked about: it refuses
-  CCTV's 1,040 test cases as the driver does; and for Wycheproof's 16 invalid points, in a
-  client share it refuses the share or fails to encapsulate, and in a server share its
-  decapsulation fails, where the driver gives `InvalidEcdhShare`. OpenSSL 3.5.5 gives and
-  takes no raw private key for this group, so no private state moves between the two, and it
-  cannot be asked about decapsulation keys or private scalars. A failure to set up an EVP
+  each way. OpenSSL as the client decapsulates the driver's server share to the same 80
+  bytes; with a bit of the ciphertext flipped, its secret is 80 bytes, with the same ECDH half
+  and another ML-KEM half (OpenSSL gives no seed for its key pair, so the exact value is not
+  known there). OpenSSL as the server encapsulates to the driver's share, whose secret the
+  driver's `finish` recovers; OpenSSL's own ML-KEM-1024 key pair from the driver's seed has the
+  share's encapsulation key, and with a bit of OpenSSL's ciphertext flipped, the driver's
+  secret is the same ECDH half followed by exactly the implicit-rejection secret that that
+  OpenSSL key gives. Then the failures that OpenSSL can be asked about: it refuses CCTV's 1,040
+  test cases as the driver does; and Wycheproof's 16 invalid points, each in place of a
+  genuine point, in a client share make it refuse the share or fail to encapsulate, and in a
+  server share whose ciphertext was encapsulated to its key pair make its decapsulation fail,
+  where the driver gives `InvalidEcdhShare`. OpenSSL 3.5.5 gives and takes no raw private key
+  for this group, so no private state moves between the two, and it cannot be asked about
+  decapsulation keys or private scalars. A failure to set up an EVP
   context stops the test, so only the operations themselves can be the expected failures.
   This tests the key exchange alone: no TLS handshake, alert or key schedule runs.
 - `tests/protocol.py`: the driver's protocol. 74 malformed requests (each field of each request
@@ -296,7 +327,8 @@ From a clean output tree, that build took 5 min 27 s on 8 cores of this machine,
 it checking the proofs of Rattle's standard library and of the components. Checking this
 crate's own theorem takes about 7 s, and the driver's theorem and verdict a few seconds more.
 The driver it builds has SHA-256
-`0a58c2710593969c7007b9588ee7de3926a4dff85b26a7011f40f67ba1c78b1f` for us. The three test
+`0a58c2710593969c7007b9588ee7de3926a4dff85b26a7011f40f67ba1c78b1f` for us, from a clean build
+of this Git-pinned configuration (and from a fresh clone of it). The three test
 scripts take about 5 s together, most of it P-384. Settings for one machine, such as `--jobs`,
 go in an untracked `user.bazelrc`.
 
@@ -311,6 +343,7 @@ To believe the proved claims, read:
 - what rattle-p384's README asks you to read for its claims: for the `value` clauses,
   `public_key_rcb` and `ecdh_rcb` and the definitions under them; for the `twin` clauses, its
   twin, `p384spec/specs/P384.antt`, and the statement of `RcbLaws`, which those clauses assume;
+  and, to read the twin's scalar multiple as SEC 1's dQ, the statement of `GroupLaws`;
 - the body of each of the three exchange functions, a few lines that give ML-KEM-1024 its
   inputs and pass its outputs to `combine`.
 
@@ -328,8 +361,9 @@ projects, which keeps its own licence. [NOTICE](NOTICE) lists the sources.
   Apache-2.0 licence ([third_party/rattle/LICENSE.txt](third_party/rattle/LICENSE.txt)), as
   their headers say.
 - The test vectors keep their own terms: NIST's ACVP files come with NIST's notice
-  ([third_party/acvp/NOTICE.txt](third_party/acvp/NOTICE.txt)), the CAVP vectors are from
-  NIST, Wycheproof's are Apache-2.0
+  ([third_party/acvp/NOTICE.txt](third_party/acvp/NOTICE.txt)), the CAVP vectors with NIST's
+  distribution statement for data that is not Standard Reference Data
+  ([third_party/nist/NOTICE.txt](third_party/nist/NOTICE.txt)), Wycheproof's are Apache-2.0
   ([third_party/wycheproof/LICENSE](third_party/wycheproof/LICENSE)), and CCTV's are CC0 1.0.
 - `README.md` and `docs/DESIGN.md` cite the RFCs, which are the IETF Trust's, with short
   quotations, and FIPS 203.

@@ -5,10 +5,12 @@
 RFC 10024 publishes no test vectors, and a SecP384r1MLKEM1024 vector made by some
 implementation would test against that implementation. So each case here pairs an ML-KEM-1024
 vector with a P-384 one, both published with their answers, and the hybrid must give their
-concatenation, byte for byte, in RFC 10024 §4's order for this group (ECDHE first), or the
-outcome that §4.2 and §4.3 ask for. That checks the composition (layout, offsets, order, which
-input goes to which component, the checks and their outcomes) against independent truth, and
-the components once more.
+concatenation in RFC 10024 §4's order for this group (ECDHE first), or the outcome that §4.2
+and §4.3 ask for. Most requests are compared with an answer known in full, byte for byte; the
+others, where the vectors do not give every byte (listed below), are compared in part: the
+length and the bytes that the vectors do give. The summary line counts each kind. That checks
+the composition (layout, offsets, order, which input goes to which component, the checks and
+their outcomes) against independent truth, and the components once more.
 
 - NIST ACVP ML-KEM-1024 (testdata/acvp/), paired by index with NIST CAVP's 25 P-384 ECC CDH
   tests (testdata/cavp/), each of which has the CAVS's public key QCAVS, the IUT's key pair
@@ -25,8 +27,13 @@ the components once more.
     (illegal_parameter); the 5 valid ones give Success, and only the lengths and the P-384
     halves, QIUT and ZIUT, are compared (these vectors have no m).
 - The private key's range, with ACVP's first encapsulation test: d = 1 and d = n − 1 are
-  accepted, with the public keys G and −G; d = 0, n, n + 1 and 2^384 − 1 give
+  accepted, with the public keys G and −G (only the point and the private state's first 48
+  bytes are compared, since the seed is not a vector's); d = 0, n, n + 1 and 2^384 − 1 give
   `invalid-ecdh-secret` (internal_error) from `client`, `server` and `finish` alike.
+- The point's format octet: CAVP's first QCAVS with its first octet 00, 02, 03, 05, 06, 07 or
+  ff in place of 04, so 97 octets that fail only that check (02 and 03 are SEC 1's compressed
+  forms, 06 and 07 its hybrid ones), as the client's point and as the server's: each gives
+  `invalid-ecdh-share` (illegal_parameter). Every Wycheproof point here begins with 04.
 - Wycheproof's ECDH tests on secp384r1 with raw points (787, those of 97 octets), with ACVP's
   first ML-KEM-1024 encapsulation test: as the client's point, `server` gives ?‖c and Z‖K, of
   which all but the server's own point is compared (Wycheproof gives no public key for its
@@ -68,14 +75,23 @@ class Suite:
         self.cases = []
 
     def exact(self, name, request, want):
-        self.cases.append((name, request, want, lambda have: have == want))
+        """A request whose whole answer is known."""
+        self.cases.append((name, request, want, lambda have: have == want, True))
 
     def check(self, name, request, want, test):
-        self.cases.append((name, request, want, test))
+        """A request of whose answer only a part is known, which `test` checks."""
+        self.cases.append((name, request, want, test, False))
+
+    def summary(self, failures):
+        whole = sum(1 for case in self.cases if case[4])
+        distinct = len({case[1] for case in self.cases})
+        verdict = "all passed" if not failures else f"{len(failures)} failed"
+        return (f"{len(self.cases)} requests ({distinct} distinct), {verdict}: {whole} compared with an "
+                f"answer known in full, {len(self.cases) - whole} in part")
 
     def run(self, binary):
-        got = driver.answers(binary, [request for _, request, _, _ in self.cases])
-        failures = [(name, want, have) for (name, _, want, test), have in zip(self.cases, got)
+        got = driver.answers(binary, [request for _, request, _, _, _ in self.cases])
+        failures = [(name, want, have) for (name, _, want, test, _), have in zip(self.cases, got)
                     if not test(have)]
         for name, want, have in failures[:10]:
             print(f"FAIL {name}\n  want {want[:72]}\n  got  {have[:72]}")
@@ -209,6 +225,12 @@ def main():
 
     key_import_cases(suite, enc, c)
 
+    # A wrong format octet on a point of the right length.
+    for octet in ("00", "02", "03", "05", "06", "07", "ff"):
+        point = octet + c["qcavs"][2:]
+        suite.exact(f"format octet {octet} (server)", f"server {point}{enc['ek']} {enc['m']} {c['d']}", INVALID_SHARE)
+        suite.exact(f"format octet {octet} (finish)", f"finish {c['d']}{enc['dk']} {point}{enc['c']}", INVALID_SHARE)
+
     # The party's own secret first, then the peer's point, then ML-KEM's verdict.
     bad_points = [t for t in driver.wycheproof_p384() if t["result"] == "invalid"]
     bad_dk = next(t for f, t in mlkem if f == "decapsulationKeyCheck" and not t["testPassed"])
@@ -224,7 +246,7 @@ def main():
                 f"finish {driver.scalar(0)}{bad_dk['dk']} {t['public']}{enc['c']}", INVALID_SECRET)
 
     failures = suite.run(binary)
-    print(f"{len(suite.cases) - len(failures)} of {len(suite.cases)} requests gave the known answer")
+    print(suite.summary(failures))
     sys.exit(1 if failures else 0)
 
 

@@ -75,26 +75,48 @@ P-384 decides, that every failure leaves the outputs all zero, and that no funct
 outcome that is not its own. They say nothing of ML-KEM-1024's own values: not that the key
 pair comes from the seed, nor that the ciphertext and secret come from the key and `m`, nor
 whether a key was accepted. So they do not say that a valid exchange succeeds, nor that client
-and server agree: a function that returned its side's ML-KEM error, with zero outputs, whenever
-P-384 succeeds would meet them. Nor do they promise termination: the exchange functions are
-`#[partial]` and `#[never_panics]`, as rattle-mlkem's are.
+and server agree: a `server_respond` or `client_finish` that returned its side's ML-KEM error,
+with zero outputs, whenever P-384 succeeds would meet them. (`client_share` has no ML-KEM
+error: its contract makes it return `Success` whenever rattle-p384 accepts its secret, with
+some ek and dk of the right lengths in place.) Nor do they promise termination: the exchange
+functions are `#[partial]` and `#[never_panics]`, as rattle-mlkem's are. That the existential
+values are what ML-KEM-1024 wrote follows from the contracts of `combine`, where they are
+parameters, together with the short bodies that pass them on, which are read, not proved.
 
-### The two clauses for P-384
+### What the P-384 parts mean: three levels
 
-rattle-p384 proves that `public_key` and `ecdh` compute `public_key_rcb` and `ecdh_rcb`, for
-every input: its P-384 twin's functions (SP 800-56A's key pair and CDH primitive, SEC 1's
-encodings, SP 800-186's validation), with the scalar multiplication done as the code does it,
-by the RCB complete formulas in projective coordinates. It proves that those are the twin's own
-`public_key` and `ecdh`, whose scalar multiplication is the affine group law, given `RcbLaws`:
-that one RCB addition or doubling of points of the curve gives their sum or double. That is
-the RCB paper's theorem, which rattle-p384 does not prove; its evidence is 815 inputs on which
-both forms give the same answers. So each contract here has a `value` clause, which holds
-unconditionally, and a `twin` clause, which holds if the RCB theorem does. Wherever this
-repository says that the P-384 halves are SP 800-56A's, it means the `twin` clause.
+rattle-p384 states what its functions compute at three levels, and proves the first outright
+and the other two from hypotheses that it does not prove:
 
-The `prove!` in each body establishes that the local arrays `ek`, `dk` and `ct` hold the
-intended parts of the inputs just before the call; it is checked, but is not part of the
-contract. That the calls receive those arrays, and that their outputs are what reaches
+| Statement | Status |
+|---|---|
+| `public_key` and `ecdh` compute `public_key_rcb` and `ecdh_rcb`, for every input: the P-384 twin's key generation and ECDH (SP 800-56A's key pair and CDH primitive, SEC 1's encodings, SP 800-186's validation), with the scalar multiple computed as the code computes it, a 4-bit window over the RCB formulas in projective coordinates | Proved, unconditionally |
+| Those are the twin's own `public_key` and `ecdh`, whose scalar multiple is computed by a 4-bit window over the twin's affine group law | Proved, given `RcbLaws` (`p384/lemmas/Twin.antt` there), which is not proved |
+| The twin's 4-bit window computes dQ as SEC 1 §2.2.1 defines it, Q added to itself d times | Proved, given `GroupLaws` (`p384spec/lemmas/Window.antt` there: closure and associativity of the twin's affine addition on points of the curve; the theorem is `window-is-mul`), which is not proved |
+
+`RcbLaws` is more than the RCB paper's theorem. Renes, Costello and Batina (EUROCRYPT 2016,
+ePrint 2015/1060) show in §3, from Bosma and Lenstra's Theorem 2, that their addition law is
+complete on curves with no point of order 2, such as P-384, and give its a = −3 form as
+Algorithms 4 and 6. `RcbLaws` asks further that the chains as transcribed in rattle-p384
+compute that law, that their results are in the twin's representation (Z ≠ 0 with X/Z and
+Y/Z the canonical residues of the sum, or (0 : Y : 0) with Y ≠ 0 for the point at infinity),
+that every coordinate is below p, and that the sum is a point of the curve, which is closure
+of the group law. rattle-p384's evidence is 815 inputs on which both forms give the same
+answers and 14 instances of the hypothesis's conclusion, all by `refl`, and an independent
+review's checks outside AnTT; that is evidence, not proof.
+
+The contracts of `combine` and of the three exchange functions each have two clauses: a
+`value` clause, with `public_key_rcb` and `ecdh_rcb`, which holds unconditionally, and a `twin`
+clause, `RcbLaws → …` with the twin's `public_key` and `ecdh`, which holds if `RcbLaws` does.
+(`alert`'s contract is one clause.) No clause here assumes `GroupLaws`: it matters only to read
+the twin's answer as SEC 1's dQ. So wherever this repository says that the P-384 parts are
+SP 800-56A's, it means the `twin` clause, and, for the scalar multiple to be SEC 1's dQ,
+`GroupLaws` too.
+
+The `prove!`s in `server_respond` and `client_finish` establish that the local arrays `ek`,
+`dk` and `ct` hold the intended parts of the inputs just before the ML-KEM-1024 call
+(`client_share` passes `mlkem_seed` on unchanged, and needs none); they are checked, but are
+not part of the contracts. That the calls receive those arrays, and that their outputs are what reaches
 `combine`, is by inspection of each body, a few lines long, and by the tests (planted bug 5 in
 the README inverts `accepted` there, and passes the proofs).
 
@@ -114,13 +136,15 @@ stricter import policy (below), unless that changes.
 For this group, §4.1 makes the client's key_exchange value its secp384r1 ephemeral share, the
 uncompressed point of RFC 9846 §4.3.8.2 (97 bytes), followed by the ML-KEM-1024 encapsulation
 key (1568 bytes), 1665 bytes in all. ECDHE comes first, unlike X25519MLKEM768, whose order §4.1
-calls reversed "for historical reasons".
+notes is reversed, for historical reasons.
 
 RFC 9846 §4.3.8.2 encodes the point as the octet 4 followed by x and y, each in 48 octets,
 big-endian, padded with zeros. rattle-p384's `public_key` writes exactly that (SEC 1's encoding,
 in its twin). `client_share(mlkem_seed, ecdh_secret, share, private)`: on `Success`, the
-contract says `share.new ≡ q ++ ek` with `public_key_rcb ecdh_secret ≡ some q` (or the twin's
-`public_key`, given `RcbLaws`) and `length ek ≡ 1568`, `ek` being what `generate_1024` wrote.
+public contract says `share.new ≡ q ++ ek` with `public_key_rcb ecdh_secret ≡ some q` (or the
+twin's `public_key`, given `RcbLaws`), for some `ek` with `length ek ≡ 1568`. That this `ek` is
+what `generate_1024` wrote follows from `combine::client_share`'s contract, where `ek` is a
+parameter, and the body that passes it on.
 Planted bugs 1 and 4 put the server's share and the shared secret in X25519MLKEM768's order;
 each fails the build.
 
@@ -145,7 +169,11 @@ key material, and its layout is part of the contract, so `client_finish` can sta
 it reads. OpenSSL 3.5.5 exports no raw private key for this group, so there is no other layout
 to follow. Either way it is private, handshake-local state, not a wire format: a successful
 import does not show that it belongs to the handshake at hand, nor catch every corruption, so
-the caller keeps it with its handshake and wipes it when that ends or is abandoned.
+the caller keeps it with its share, and wipes it once that share has been consumed or
+abandoned, including when a HelloRetryRequest with a `key_share` extension replaces it; after a
+HelloRetryRequest without one, the retried ClientHello repeats the share, so its state is kept
+(RFC 9846 §4.2.2, §4.3.8). RFC 9846 §4.3.8 also forbids reusing a key share for several
+connections.
 
 ## RFC 10024 §4.2, the server's share
 
@@ -154,9 +182,10 @@ encoded as the client's is, followed by the ML-KEM ciphertext from encapsulating
 client's encapsulation key (1568 bytes), 1665 bytes in all.
 
 `server_respond(client_share, m, ecdh_secret, server_share, shared)`: the encapsulation key is
-`drop 97 client_share` (the `prove!` before the call), and on `Success` the contract says
-`server_share.new ≡ q ++ ct`, q being the server's public key and `ct` what
-`encapsulate_1024` wrote. Planted bug 2 takes the encapsulation key from the start of the
+`drop 97 client_share` (the `prove!` before the call), and on `Success` the public contract
+says `server_share.new ≡ q ++ ct`, q being the server's public key and `ct` some list of 1568
+bytes; `combine::server_respond`'s contract, where `ct` is a parameter, and the body that
+passes on what `encapsulate_1024` wrote, make it that ciphertext. Planted bug 2 takes the encapsulation key from the start of the
 share instead, and fails the `prove!`. `m` is the randomness of ML-KEM.Encaps_internal
 (Algorithm 17). A refused server secret gives `InvalidEcdhSecret`, an internal error.
 
@@ -219,8 +248,9 @@ x-coordinate in the field's fixed length, whose leading zeros "MUST NOT be trunc
 
 On `Success`, `server_respond`'s contract says `shared.new ≡ z ++ k` with
 `ecdh_rcb y (take 97 client_share) ≡ some z`, and `client_finish`'s says `shared.new ≡ z ++ k`
-with `ecdh_rcb (take 48 private) (take 97 server_share) ≡ some z`; `k` is what ML-KEM-1024
-gave, of length 32. rattle-p384 writes z as 48 octets, leading zeros kept (SEC 1's field
+with `ecdh_rcb (take 48 private) (take 97 server_share) ≡ some z`, for some `k` of length 32:
+what ML-KEM-1024 gave, by `combine`'s contracts, where `k` is a parameter, and the bodies that
+pass it on. rattle-p384 writes z as 48 octets, leading zeros kept (SEC 1's field
 element encoding in its twin). Plain concatenation, with no length fields, as RFC 9954 §3.3
 has it; `++` on lists of bytes is exactly that.
 
@@ -234,10 +264,12 @@ and it is `InvalidEcdhShare` here.
 
 In choosing the outcome, the party's own P-384 secret is judged first, then the peer's point,
 then ML-KEM-1024's verdict; the ML-KEM call has already run. RFC 10024 does not say which
-failure to report when several occur, so this is a local policy. It puts the party's own fault
-(internal_error) before the peer's (illegal_parameter), and the outcomes that P-384's
-contracts decide before ML-KEM-1024's, so that the public contracts state them without a
-condition on ML-KEM-1024. `client_finish` tells its own fault from the server's only when ECDH
+failure to report when several occur, so this is a local policy. It puts the outcomes that
+P-384's contracts decide before ML-KEM-1024's, so that the public contracts state them without
+a condition on ML-KEM-1024. It does not put every fault of the party's own first: a refused
+P-384 secret (internal_error) comes before an invalid peer point (illegal_parameter), but an
+invalid peer point comes before a refused decapsulation key, so `client_finish` with both
+returns `InvalidEcdhShare` (illegal_parameter). `client_finish` tells its own fault from the server's only when ECDH
 fails, by computing its public key then, so the success path costs one scalar multiplication.
 Planted bug 6, which skips that check, fails the build. Tested: the 16 invalid points with
 CCTV's invalid keys, and with a decapsulation key whose H is modified; and an invalid private
@@ -246,7 +278,8 @@ key with both.
 Every outcome but `Success` leaves the outputs all zero: `share` (1665) and `private` (3216)
 from `client_share`, `server_share` (1665) and `shared` (80) from `server_respond`, `shared`
 from `client_finish` (proved: the specification's other cases; not tested, since the driver's
-buffers start at zero and it prints no output on a failure). So a caller that ignored the
+buffers start at zero and on a failure it prints only the outcome and the alert, not the
+buffers). So a caller that ignored the
 outcome would get zeros, not a secret or a partial share. The temporaries are a different
 matter (see the README's deployment notes).
 
@@ -302,5 +335,6 @@ first coefficient of s that is not below q.
   §3.2 allows (for example secp384r1 offered alone, with the same point as in
   SecP384r1MLKEM1024): a caller can pass the same P-384 secret to `client_share` and use
   rattle-p384 for the other group, but nothing here tests that use.
-- `RcbLaws`, and so the `twin` clauses' premise: rattle-p384's to prove.
+- `RcbLaws`, the `twin` clauses' premise, and `GroupLaws`, on which reading the twin's window
+  as SEC 1's dQ rests: rattle-p384's to prove.
 - FIPS 140 validation: nothing here establishes module compliance.
