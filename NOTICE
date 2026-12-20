@@ -1,0 +1,35 @@
+rattle-secp384r1mlkem1024
+Copyright (c) 2026 Mike Kelly. MIT License: LICENSE
+
+It builds on rattle-p384 (P-384 ECDH, its field arithmetic ported from fiat-crypto and its
+point arithmetic from AUCurves) and rattle-mlkem (ML-KEM-1024, ported from Microsoft SymCrypt,
+MIT), which Bazel fetches; their own NOTICE files list their sources and licences. It
+includes material from the following projects, under their own licences.
+
+Rattle
+  https://github.com/anthropics/rattle, commit 3237c1496bb7566637d2bacf51c67d8c984d4e56
+  Copyright 2026 Anthropic PBC. Apache License 2.0: third_party/rattle/LICENSE.txt, with
+  Rattle's NOTICE in third_party/rattle/NOTICE.txt
+  - MODULE.bazel repeats, modified, the Rust toolchain settings of rattle/MODULE.bazel.
+  - .bazelrc repeats some settings of rattle/.bazelrc.
+
+rattle-mlkem and rattle-x25519mlkem768
+  - cli/src/main.rt takes its `text` module and its serving loop from rattle-mlkem's
+    cli/src/main.rt (MIT, Copyright (c) 2026 Mike Kelly), and cli/proofs/Invariants.antt the
+    invariant of `unhex`. The library, the driver, the tests and the docs follow
+    rattle-x25519mlkem768 (MIT, Copyright (c) 2026 Mike Kelly).
+
+Test vectors (SOURCES.md gives URLs, commits and hashes)
+  - testdata/acvp: from the National Institute of Standards and Technology's ACVP-Server,
+    unchanged. Its notice is in third_party/acvp/NOTICE.txt.
+  - testdata/cavp: from the National Institute of Standards and Technology's CAVP, unchanged.
+  - testdata/wycheproof: C2SP Wycheproof, Copyright 2016-2026 The Wycheproof Authors.
+    Apache License 2.0: third_party/wycheproof/LICENSE.
+  - testdata/cctv/modulus-ML-KEM-1024.txt.gz: C2SP CCTV, CC0 1.0. testdata/cctv/PROVENANCE.md
+    is our own note on it, with a link to CCTV's README, which is not copied.
+
+Standards
+  README.md and docs/DESIGN.md cite RFC 10024, RFC 9954 and RFC 9846, with short quotations,
+  each Copyright (c) the IETF Trust and the persons identified as its authors, under the IETF
+  Trust's Legal Provisions Relating to IETF Documents (https://trustee.ietf.org/license-info).
+  They also cite FIPS 203 (NIST, August 2024).
