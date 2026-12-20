@@ -2,8 +2,8 @@
 
 This document goes through what RFC 10024 (with RFC 9954 and RFC 9846, which it cites, and FIPS
 203) asks of an implementation of SecP384r1MLKEM1024, and says how `secp384r1mlkem1024/` meets
-each requirement, and how sure that is: proved by a contract, proved inside a function body, or
-tested. It paraphrases the standards, with section numbers, and quotes only short phrases. The
+each requirement, and how sure that is: proved by a contract, checked by the generated proof
+inside a function body (a `prove!`, which is no part of any theorem), or tested. It paraphrases the standards, with section numbers, and quotes only short phrases. The
 texts that were read are listed, with their hashes, in `SOURCES.md`; the RFCs are Copyright (c)
 the IETF Trust and the persons identified as the documents' authors.
 
@@ -26,13 +26,13 @@ client_share(seed, d, share, private) -> Outcome:
     combine::client_share(ek, dk, d, share, private)    -- P-384 public_key, layout
 
 server_respond(client_share, m, y, server_share, shared) -> Outcome:
-    ek = client_share[97..1665]                          -- prove! { ek ≡ drop 97 client_share }
+    ek = client_share[97..1665]                          -- prove! { ek ≡ drop 97 client_share } (checked, not a theorem)
     accepted = encapsulate_1024(ek, m, ct, k)            -- rattle-mlkem
     combine::server_respond(accepted, ct, k, client_share, y, server_share, shared)
                                                          -- P-384 public_key and ecdh, layout
 
 client_finish(private, server_share, shared) -> Outcome:
-    dk = private[48..3216]; ct = server_share[97..1665]  -- prove! for each
+    dk = private[48..3216]; ct = server_share[97..1665]  -- prove! for each (checked, not a theorem)
     accepted = decapsulate_1024(dk, ct, k)               -- rattle-mlkem
     combine::client_finish(accepted, k, private, server_share, shared)
                                                          -- P-384 ecdh (and public_key if it fails)
@@ -113,10 +113,14 @@ the twin's answer as SEC 1's dQ. So wherever this repository says that the P-384
 SP 800-56A's, it means the `twin` clause, and, for the scalar multiple to be SEC 1's dQ,
 `GroupLaws` too.
 
-The `prove!`s in `server_respond` and `client_finish` establish that the local arrays `ek`,
-`dk` and `ct` hold the intended parts of the inputs just before the ML-KEM-1024 call
-(`client_share` passes `mlkem_seed` on unchanged, and needs none); they are checked, but are
-not part of the contracts. That the calls receive those arrays, and that their outputs are what reaches
+The `prove!`s in `server_respond` and `client_finish` state that the local arrays `ek`, `dk`
+and `ct` hold the intended parts of the inputs just before the ML-KEM-1024 call
+(`client_share` passes `mlkem_seed` on unchanged, and needs none). That is checked by the
+generated proof, which must meet each `prove!` as a goal, but it is not a theorem: Rattle's
+threat model (`rattle/docs/THREAT_MODEL_DETAILS.md`, "What isn't claimed") says that a
+`prove!` is a hint for the generated proof and no part of any theorem, since only the untrusted
+generator turns it into a goal. Moving each slice into a helper whose contract states it would
+make it one. That the calls receive those arrays, and that their outputs are what reaches
 `combine`, is by inspection of each body, a few lines long, and by the tests (planted bug 5 in
 the README inverts `accepted` there, and passes the proofs).
 
@@ -182,11 +186,12 @@ encoded as the client's is, followed by the ML-KEM ciphertext from encapsulating
 client's encapsulation key (1568 bytes), 1665 bytes in all.
 
 `server_respond(client_share, m, ecdh_secret, server_share, shared)`: the encapsulation key is
-`drop 97 client_share` (the `prove!` before the call), and on `Success` the public contract
+`drop 97 client_share` (the `prove!` before the call, checked by the generated proof but not a
+theorem), and on `Success` the public contract
 says `server_share.new ≡ q ++ ct`, q being the server's public key and `ct` some list of 1568
 bytes; `combine::server_respond`'s contract, where `ct` is a parameter, and the body that
 passes on what `encapsulate_1024` wrote, make it that ciphertext. Planted bug 2 takes the encapsulation key from the start of the
-share instead, and fails the `prove!`. `m` is the randomness of ML-KEM.Encaps_internal
+share instead, and the generated proof refuses its `prove!`. `m` is the randomness of ML-KEM.Encaps_internal
 (Algorithm 17). A refused server secret gives `InvalidEcdhSecret`, an internal error.
 
 **The encapsulation key check.** §4.2 requires the server to perform FIPS 203 §7.2's
