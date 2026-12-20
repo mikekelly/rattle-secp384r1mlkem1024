@@ -1,0 +1,65 @@
+-- SecP384r1MLKEM1024, RFC 10024 §4, as the contracts of src/ state it (docs/DESIGN.md reads it
+-- against the RFC).
+--
+-- ECDHE comes first in this group. P-384 is rattle-p384's: its `public_key` and `ecdh` give an
+-- Option, none when they refuse (a private key d not in [1, n - 1], a peer's point that fails
+-- validation, or a result at infinity). The functions below take those Options as parameters,
+-- so the contracts can apply them to rattle-p384's specification (`public_key_rcb`, `ecdh_rcb`)
+-- unconditionally, and to its twin (`public_key`, `ecdh`) given its hypothesis `RcbLaws`.
+-- ML-KEM-1024 has no functional contract yet, so what it gives is a parameter here too: each
+-- function says what the hybrid makes of whatever ML-KEM-1024 gave.
+
+from RattleGenerated.Prelude use Bool, List, cond, ℕ, ◌++◌, ◌≡◌
+from native.List use replicate
+from std.Option use Option, none, some
+from Rattle.secp384r1mlkem1024.types use
+    InvalidDecapsulationKey, InvalidEcdhSecret, InvalidEcdhShare, InvalidEncapsulationKey, Outcome,
+    Success
+
+-- §4.1. The client's outcome, key_exchange value Q ‖ ek and what it keeps, d ‖ dk: from
+-- P-384's public key of the client's secret d (none if d is refused), and ML-KEM-1024's
+-- encapsulation key `ek` and decapsulation key `dk`. A refused d leaves both all zero.
+abbrev pub client_share :
+    Option (List ℕ) → List ℕ → List ℕ → List ℕ → Outcome × List ℕ × List ℕ
+client_share none ek dk d = (InvalidEcdhSecret, replicate 1665 0, replicate 3216 0)
+client_share (some q) ek dk d = (Success, q ++ ek, d ++ dk)
+
+-- §4.2 and §4.3. The server's outcome, key_exchange value and shared secret, from P-384's
+-- public key of the server's secret y (`key`), P-384's ECDH of y with the client's point, the
+-- first 97 bytes of its share (`dh`), and what ML-KEM-1024's encapsulation to the rest of the
+-- share gave: whether it accepted that key (FIPS 203 §7.2's check), the ciphertext `ct` and
+-- the shared secret `k`.
+--
+-- Success: the server's value is Q ‖ ct, and the shared secret is Z ‖ k, Z being ECDH's
+-- x-coordinate. Any failure leaves both all zero. The server's own secret is judged first,
+-- then the client's point, then ML-KEM-1024's verdict.
+abbrev pub server_respond :
+    Option (List ℕ) → Option (List ℕ) → Bool → List ℕ → List ℕ → Outcome × List ℕ × List ℕ
+server_respond none dh accepted ct k = (InvalidEcdhSecret, replicate 1665 0, replicate 80 0)
+server_respond (some q) none accepted ct k = (InvalidEcdhShare, replicate 1665 0, replicate 80 0)
+server_respond (some q) (some z) accepted ct k =
+  cond accepted (Success, q ++ ct, z ++ k) (InvalidEncapsulationKey, replicate 1665 0, replicate 80 0)
+
+-- §4.3. The client's outcome and shared secret, from P-384's public key of the client's secret
+-- d, the first 48 bytes of what it kept (`key`), P-384's ECDH of d with the server's point, the
+-- first 97 bytes of its share (`dh`), and what ML-KEM-1024's decapsulation of the rest of the
+-- share with the rest of what it kept gave: whether it accepted that key (FIPS 203 §7.3's hash
+-- check, and rattle-mlkem's stricter check that the coefficients of s and t are below q), and
+-- the shared secret `k`.
+--
+-- Success: the shared secret is Z ‖ k. Any failure leaves it all zero. When ECDH fails, `key`
+-- says whose fault it was: the client's own d, or the server's point.
+abbrev pub client_finish : Option (List ℕ) → Option (List ℕ) → Bool → List ℕ → Outcome × List ℕ
+client_finish none none accepted k = (InvalidEcdhSecret, replicate 80 0)
+client_finish (some q) none accepted k = (InvalidEcdhShare, replicate 80 0)
+client_finish key (some z) accepted k =
+  cond accepted (Success, z ++ k) (InvalidDecapsulationKey, replicate 80 0)
+
+-- The TLS alert of each outcome (RFC 10024 §4.2 and §4.3; the codes are RFC 9846 §6's): none,
+-- illegal_parameter (47) for the peer's faults, internal_error (80) for the party's own.
+abbrev pub alert : Outcome → Option ℕ
+alert Success = none
+alert InvalidEcdhSecret = some 80
+alert InvalidEcdhShare = some 47
+alert InvalidEncapsulationKey = some 47
+alert InvalidDecapsulationKey = some 80

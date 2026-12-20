@@ -1,0 +1,14 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# The test driver, as a proved program: its verdict covers it and what it calls in
+# //secp384r1mlkem1024, and through that in rattle-mlkem, rattle-sha3 and rattle-p384, down to
+# the executable. It reads requests on stdin and prints results.
+rattle_binary(
+    name = "hybridcli",
+    deps = [
+        "//secp384r1mlkem1024",
+        "@rattle//library/std",
+    ],
+    o3 = True,
+    whole_program = True,
+)

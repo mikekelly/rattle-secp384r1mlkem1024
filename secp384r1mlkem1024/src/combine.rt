@@ -1,0 +1,117 @@
+//! The hybrid's own steps. Each function is the rest of the exchange function of the same name
+//! after its call into ML-KEM-1024, which passes that call's outputs here unchanged; the
+//! contracts say exactly what is written in terms of those outputs. P-384 has functional
+//! contracts, so its values are stated, by rattle-p384's specification of its code and, given
+//! `RcbLaws`, by its P-384 twin.
+
+use crate::Outcome;
+
+ghost { use Rattle.p384spec.specs.P384 as twin };
+ghost { from Rattle.p384.specs.Ecdh use ecdh_rcb, public_key_rcb };
+ghost { from Rattle.p384.specs.Lemmas.Twin use RcbLaws };
+
+/// The client's outcome, `share` = Q ‖ ek and `private` = d ‖ dk; all zero if d is refused.
+pub fn client_share(ek: &[u8; 1568], dk: &[u8; 3168], ecdh_secret: &[u8; 48], share: &mut [u8; 1665], private: &mut [u8; 3216]) -> Outcome
+    ensures value {
+        (result, share.new, private.new)
+        ≡ specs.client_share (public_key_rcb ecdh_secret.now) ek.now dk.now ecdh_secret.now
+    }
+    ensures twin {
+        RcbLaws → (result, share.new, private.new)
+        ≡ specs.client_share (twin.public_key ecdh_secret.now) ek.now dk.now ecdh_secret.now
+    }
+{
+    let mut public = [0u8; 97];
+    if !p384::public_key(ecdh_secret, &mut public) {
+        *share = [0u8; 1665];
+        *private = [0u8; 3216];
+        return Outcome::InvalidEcdhSecret;
+    }
+    let (front, back) = share.split_at_mut(97);
+    front.copy_from_slice(&public);
+    back.copy_from_slice(ek);
+    let (front, back) = private.split_at_mut(48);
+    front.copy_from_slice(ecdh_secret);
+    back.copy_from_slice(dk);
+    Outcome::Success
+}
+
+/// The server's outcome, share and shared secret, given ML-KEM-1024's answer to the client's
+/// encapsulation key: `accepted`, the ciphertext `ct` and the shared secret `k`.
+pub fn server_respond(accepted: bool, ct: &[u8; 1568], k: &[u8; 32], client_share: &[u8; 1665], ecdh_secret: &[u8; 48], server_share: &mut [u8; 1665], shared: &mut [u8; 80]) -> Outcome
+    ensures value {
+        (result, server_share.new, shared.new)
+        ≡ specs.server_respond (public_key_rcb ecdh_secret.now)
+            (ecdh_rcb ecdh_secret.now (take 97 client_share.now)) accepted ct.now k.now
+    }
+    ensures twin {
+        RcbLaws → (result, server_share.new, shared.new)
+        ≡ specs.server_respond (twin.public_key ecdh_secret.now)
+            (twin.ecdh ecdh_secret.now (take 97 client_share.now)) accepted ct.now k.now
+    }
+{
+    let mut public = [0u8; 97];
+    if !p384::public_key(ecdh_secret, &mut public) {
+        *server_share = [0u8; 1665];
+        *shared = [0u8; 80];
+        return Outcome::InvalidEcdhSecret;
+    }
+    let mut peer = [0u8; 97];
+    peer.copy_from_slice(client_share.split_at(97).0);
+    let mut z = [0u8; 48];
+    if !p384::ecdh(ecdh_secret, &peer, &mut z) {
+        *server_share = [0u8; 1665];
+        *shared = [0u8; 80];
+        return Outcome::InvalidEcdhShare;
+    }
+    if !accepted {
+        *server_share = [0u8; 1665];
+        *shared = [0u8; 80];
+        return Outcome::InvalidEncapsulationKey;
+    }
+    let (front, back) = server_share.split_at_mut(97);
+    front.copy_from_slice(&public);
+    back.copy_from_slice(ct);
+    let (front, back) = shared.split_at_mut(48);
+    front.copy_from_slice(&z);
+    back.copy_from_slice(k);
+    Outcome::Success
+}
+
+/// The client's outcome and shared secret, given ML-KEM-1024's decapsulation of the server's
+/// ciphertext: `accepted` (whether it accepted the decapsulation key) and the shared secret `k`.
+/// Only if ECDH fails is the client's own secret checked again, to say whose fault it was.
+pub fn client_finish(accepted: bool, k: &[u8; 32], private: &[u8; 3216], server_share: &[u8; 1665], shared: &mut [u8; 80]) -> Outcome
+    ensures value {
+        (result, shared.new)
+        ≡ specs.client_finish (public_key_rcb (take 48 private.now))
+            (ecdh_rcb (take 48 private.now) (take 97 server_share.now)) accepted k.now
+    }
+    ensures twin {
+        RcbLaws → (result, shared.new)
+        ≡ specs.client_finish (twin.public_key (take 48 private.now))
+            (twin.ecdh (take 48 private.now) (take 97 server_share.now)) accepted k.now
+    }
+{
+    let mut ecdh_secret = [0u8; 48];
+    ecdh_secret.copy_from_slice(private.split_at(48).0);
+    let mut peer = [0u8; 97];
+    peer.copy_from_slice(server_share.split_at(97).0);
+    let mut z = [0u8; 48];
+    if !p384::ecdh(&ecdh_secret, &peer, &mut z) {
+        *shared = [0u8; 80];
+        let mut public = [0u8; 97];
+        if !p384::public_key(&ecdh_secret, &mut public) {
+            return Outcome::InvalidEcdhSecret;
+        }
+        return Outcome::InvalidEcdhShare;
+    }
+    if !accepted {
+        *shared = [0u8; 80];
+        return Outcome::InvalidDecapsulationKey;
+    }
+    let (front, back) = shared.split_at_mut(48);
+    front.copy_from_slice(&z);
+    back.copy_from_slice(k);
+    Outcome::Success
+}
