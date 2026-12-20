@@ -273,12 +273,12 @@ false:
 
 | Bug | Proof (`bazel build //secp384r1mlkem1024 //cli:hybridcli`) | Tests, on a build without proofs |
 |---|---|---|
-| 1. The server's share in X25519MLKEM768's order, ciphertext ‖ point (`combine::server_respond`) | **Fails**: `combine-server_respond`'s `returns`, and its `twin` clause | vectors 1,970 of 2,771 pass; OpenSSL 2,194 of 2,244 |
-| 2. The encapsulation key taken from the start of the client's share, as if ML-KEM came first (`lib.rt`, a wrong offset of the same length) | **Fails**: `server_respond`'s `prove!` that ek is the bytes after the first 97 | vectors 1,970 of 2,771; OpenSSL 2,194 of 2,219 (every round with OpenSSL as the client fails, and is not checked further) |
-| 3. The server ignores `ecdh`'s verdict on the client's point | **Fails**: `combine-server_respond`'s `returns` and `returns-then-not-accepted`, which no longer know that ECDH succeeded | vectors 2,739 of 2,771 (the 16 invalid points, and the 16 precedence cases, on the server); OpenSSL 2,228 of 2,244 |
-| 4. The client's shared secret in X25519MLKEM768's order, ML-KEM ‖ ECDH (`combine::client_finish`) | **Fails**: `combine-client_finish`'s `returns`, and its `twin` clause | vectors 1,958 of 2,771; OpenSSL 2,194 of 2,244 |
-| 5. The server passes `!accepted` to `combine`, inverting ML-KEM-1024's verdict on the key | **Passes**: no contract can name that verdict while ML-KEM-1024 has no functional contract | vectors 925 of 2,771; OpenSSL 1,154 of 2,219 |
-| 6. The client blames the server for any ECDH failure, never checking its own secret | **Fails**: `combine-client_finish`'s `returns-then-not-ecdh`, and its `twin` clause | vectors 2,766 of 2,771 (the invalid private keys in `finish`); OpenSSL all pass, since it cannot be asked |
+| 1. The server's share in X25519MLKEM768's order, ciphertext ‖ point (`combine::server_respond`) | **Fails**: `combine-server_respond`'s `returns`, and its `twin` clause | vectors 1,984 of 2,785 pass; OpenSSL 2,219 of 2,269 |
+| 2. The encapsulation key taken from the start of the client's share, as if ML-KEM came first (`lib.rt`, a wrong offset of the same length) | **Fails**: `server_respond`'s `prove!` that ek is the bytes after the first 97 | vectors 1,984 of 2,785; OpenSSL 2,154 of 2,180 (every round with OpenSSL as the client fails, and is not checked further) |
+| 3. The server ignores `ecdh`'s verdict on the client's point | **Fails**: `combine-server_respond`'s `returns` and `returns-then-not-accepted`, which no longer know that ECDH succeeded | vectors 2,746 of 2,785 (the 16 invalid points, the 16 precedence cases and the 7 wrong format octets, on the server); OpenSSL 2,253 of 2,269 |
+| 4. The client's shared secret in X25519MLKEM768's order, ML-KEM ‖ ECDH (`combine::client_finish`) | **Fails**: `combine-client_finish`'s `returns`, and its `twin` clause | vectors 1,972 of 2,785; OpenSSL 2,219 of 2,269 |
+| 5. The server passes `!accepted` to `combine`, inverting ML-KEM-1024's verdict on the key | **Passes**: no contract can name that verdict while ML-KEM-1024 has no functional contract | vectors 939 of 2,785; OpenSSL 1,114 of 2,180 |
+| 6. The client blames the server for any ECDH failure, never checking its own secret | **Fails**: `combine-client_finish`'s `returns-then-not-ecdh`, and its `twin` clause | vectors 2,780 of 2,785 (the invalid private keys in `finish`); OpenSSL all 2,269 pass, since it cannot be asked |
 | 7. The driver without its check that a field has the right length | **Fails**: under `#![never_panics]`, `text-unhex_array`'s goal that `copy_from_slice` cannot panic | (not run) |
 
 ## Layout
@@ -323,7 +323,7 @@ python3 -I tests/openssl.py bazel-bin/cli/hybridcli 25 1   # rounds, seed; needs
 python3 -I tests/protocol.py bazel-bin/cli/hybridcli
 ```
 
-From a clean output tree, that build took 5 min 27 s on 8 cores of this machine, nearly all of
+From a clean output tree, that build took 5 min 11 s on 8 cores of this machine, nearly all of
 it checking the proofs of Rattle's standard library and of the components. Checking this
 crate's own theorem takes about 7 s, and the driver's theorem and verdict a few seconds more.
 The driver it builds has SHA-256
