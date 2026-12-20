@@ -278,10 +278,10 @@ Rattle publishes no binaries, so build its compiler from source. Clone
 
 It takes hours. Its build is reproducible, so `../rattle/rattle/build/rattle` should have
 SHA-256 `f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0`. Bazel fetches
-[rattle-mlkem](https://github.com/mikekelly/rattle-mlkem) (at `da3d2c7`) and
+[rattle-mlkem](https://github.com/mikekelly/rattle-mlkem) (at `da3d2c7`),
+[rattle-p384](https://github.com/mikekelly/rattle-p384) (at `fb8bf19`) and
 [rattle-sha3](https://github.com/mikekelly/rattle-sha3) itself, at the commits pinned in
-`MODULE.bazel`. rattle-p384 is not yet published: `MODULE.bazel` takes it from a checkout
-beside this one, `../rattle-p384` (the results below are with it at `3362f20`).
+`MODULE.bazel`.
 
 Then, with [Bazelisk](https://github.com/bazelbuild/bazelisk) as `bazel`:
 

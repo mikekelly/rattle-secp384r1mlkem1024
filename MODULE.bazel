@@ -14,8 +14,7 @@ local_path_override(
     path = "../rattle/rattle",
 )
 
-# The components. rattle-mlkem comes from GitHub at a pinned commit; rattle-p384 is not yet
-# published, and comes from a checkout beside this one.
+# The components, from GitHub at pinned commits.
 bazel_dep(name = "rattle_mlkem")
 git_override(
     module_name = "rattle_mlkem",
@@ -24,9 +23,10 @@ git_override(
 )
 
 bazel_dep(name = "rattle_p384")
-local_path_override(
+git_override(
     module_name = "rattle_p384",
-    path = "../rattle-p384",
+    commit = "fb8bf193092aea6d0dfe030a34562bc57e93e6c1",
+    remote = "https://github.com/mikekelly/rattle-p384.git",
 )
 
 # rattle-mlkem's own dependency; a root module must give its override.
