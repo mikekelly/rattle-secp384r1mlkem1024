@@ -14,27 +14,39 @@ local_path_override(
     path = "../rattle/rattle",
 )
 
-# The components, from GitHub at pinned commits.
+# The components. rattle-mlkem, whose public functions are proved against its FIPS 203 twin, is
+# a development state: the local checkout ../rattle-mlkem-roadmap (tag roadmap-kem, commit
+# fbf0383b2637807169bbbc6c19354f45c2ae088e), to be replaced by a git_override of its published
+# commit at publication.
 bazel_dep(name = "rattle_mlkem")
-git_override(
+local_path_override(
     module_name = "rattle_mlkem",
-    commit = "da3d2c75fd55c10c835331e4d2ad5212e61929d0",
-    remote = "https://github.com/mikekelly/rattle-mlkem.git",
+    path = "../rattle-mlkem-roadmap",
 )
 
+# rattle-p384 from GitHub, at the published commit of its main branch.
 bazel_dep(name = "rattle_p384")
 git_override(
     module_name = "rattle_p384",
-    commit = "fb8bf193092aea6d0dfe030a34562bc57e93e6c1",
+    commit = "86aa436ab98bb17e439175556b90ce2774a7024c",
     remote = "https://github.com/mikekelly/rattle-p384.git",
 )
 
-# rattle-mlkem's own dependency; a root module must give its override.
+# The components' own dependencies, from GitHub at pinned commits; a root module must give
+# their overrides. rattle-sha3 (for rattle-mlkem, and its FIPS 202 twin's lemmas for ours), at
+# the commit whose sponge is proved against that twin; rattle-sha2 (for rattle-p384's ECDSA).
 bazel_dep(name = "rattle_sha3")
 git_override(
     module_name = "rattle_sha3",
-    commit = "4a6ba8deee3cd09cb746fdc469b66812738e2a46",
+    commit = "74185faa48d67e42f3b32d1404e2fdb7fa183626",
     remote = "https://github.com/mikekelly/rattle-sha3.git",
+)
+
+bazel_dep(name = "rattle_sha2")
+git_override(
+    module_name = "rattle_sha2",
+    commit = "917a2f28aa20026a19ffb1c5fb2e102ed3e6b0c3",
+    remote = "https://github.com/mikekelly/rattle-sha2.git",
 )
 
 bazel_dep(name = "rules_rust", version = "0.74.0")

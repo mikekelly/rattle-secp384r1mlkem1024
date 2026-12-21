@@ -62,10 +62,14 @@ Rattle publishes no binaries, so build its compiler from source. Clone
 
 It takes hours. Its build is reproducible, so `../rattle/rattle/build/rattle` should have
 SHA-256 `f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0`. Bazel fetches
-[rattle-mlkem](https://github.com/mikekelly/rattle-mlkem) (at `da3d2c7`),
-[rattle-p384](https://github.com/mikekelly/rattle-p384) (at `fb8bf19`) and
-[rattle-sha3](https://github.com/mikekelly/rattle-sha3) itself, at the commits pinned in
-`MODULE.bazel`.
+[rattle-p384](https://github.com/mikekelly/rattle-p384) (at `86aa436`),
+[rattle-sha3](https://github.com/mikekelly/rattle-sha3) (at `74185fa`) and
+[rattle-sha2](https://github.com/mikekelly/rattle-sha2) (at `917a2f2`, which rattle-p384's ECDSA
+uses) itself, at the commits pinned in `MODULE.bazel`. This development state takes
+[rattle-mlkem](https://github.com/mikekelly/rattle-mlkem) from a checkout beside this one,
+`../rattle-mlkem-roadmap`, at commit `fbf0383` (whose public functions are proved against its
+FIPS 203 twin), by a `local_path_override`; that becomes a pinned commit on GitHub when it is
+published.
 
 Then, with [Bazelisk](https://github.com/bazelbuild/bazelisk) as `bazel`:
 
@@ -87,13 +91,12 @@ OpenSSL 3.5.5 ...: 25 rounds each way, and 1040 + 32 failures; 2269 of 2269 chec
 (the "failures" of the second line are the invalid keys and points that both sides must refuse;
 its first words are the version string of the OpenSSL found).
 
-From a clean output tree, that build took 5 min 11 s on 8 cores, nearly all of
-it checking the proofs of Rattle's standard library and of the components. Checking this
+From a clean output tree, that build took 5 min 11 s on 8 cores at the previous pins, nearly
+all of it checking the proofs of Rattle's standard library and of the components. Checking this
 crate's own theorem takes about 7 s, and the driver's theorem and verdict a few seconds more.
 The driver it builds has SHA-256
-`0a58c2710593969c7007b9588ee7de3926a4dff85b26a7011f40f67ba1c78b1f` for us, from a clean build
-of this Git-pinned configuration (and from a fresh clone of it). The three test
-scripts take about 5 s together, most of it P-384. Settings for one machine, such as `--jobs`,
+`eece95de77e8ac39912d0e2c76d1394bff3007d854da48ebf232f662d07c818c` for us, at these pins. The
+three test scripts take about 5 s together, most of it P-384. Settings for one machine, such as `--jobs`,
 go in an untracked `user.bazelrc`.
 
 ## Using it

@@ -1,11 +1,13 @@
 load("@rattle//bazel:rules.bzl", "rattle_library")
 
 # SecP384r1MLKEM1024 (RFC 10024 §4), on rattle-p384's P-384 ECDH and rattle-mlkem's
-# ML-KEM-1024, with contracts that cite rattle-p384's specification and its P-384 twin.
+# ML-KEM-1024, with contracts that cite rattle-p384's specification and its P-384 twin, and
+# rattle-mlkem's FIPS 203 twin.
 rattle_library(
     name = "secp384r1mlkem1024",
     deps = [
         "@rattle//library/std",
+        "@rattle_mlkem//fips203",
         "@rattle_mlkem//mlkem",
         "@rattle_p384//p384",
         "@rattle_p384//p384spec",
