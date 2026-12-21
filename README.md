@@ -20,9 +20,15 @@ Read the [claims](docs/CLAIMS.md) before relying on it.
 ## At a glance
 
 - **Proved**: the library passes Rattle's proof check and declares no axioms, and so do its
-  components. Its contracts state where each part of the shares and of the shared secret lies
-  and how long it is, each outcome and its TLS alert, and that every failure leaves the outputs
-  all zero; no panic, every index in bounds, no overflow.
+  components. Its contracts state every byte of the shares, of the private state and of the
+  shared secret, each outcome and its TLS alert, as functions of the inputs, and so that every
+  failure leaves the outputs all zero; every call returns, with no panic, every index in bounds,
+  no overflow.
+- **Proved**, against rattle-mlkem's FIPS 203 twin: the ML-KEM-1024 parts are the twin's
+  ML-KEM.KeyGen_internal, Encaps_internal and Decaps_internal, the server's verdict on the
+  client's key is FIPS 203 §7.2's check, and the client's on its own key is rattle-mlkem's
+  import policy, which is stricter than FIPS 203 §7.3. That the twin is FIPS 203 is
+  rattle-mlkem's reviewed claim.
 - **Proved**, unconditionally: the P-384 parts are rattle-p384's specification of its code
   (`public_key_rcb`, `ecdh_rcb`). **Proved, given `RcbLaws`**, a hypothesis that rattle-p384
   states and does **not** prove: they are its P-384 twin's key generation and ECDH (SP 800-56A,
@@ -32,17 +38,20 @@ Read the [claims](docs/CLAIMS.md) before relying on it.
   program whose MIR has no undefined behavior for any input and never panics, and whose
   executable refines that MIR, under Rattle's threat model. That executable is the one that the
   tests run.
-- **Checked by generated proof obligations**, not proved: that ML-KEM-1024 is given the right
-  slices of the shares and of the private state.
-- **Tested only**: everything about ML-KEM-1024's values. It has no functional contract yet,
-  so the public contracts say only that some value of the right length is there: not that it is
-  ML-KEM-1024's output, nor that a valid exchange succeeds, nor that the two sides agree. One of
-  the seven planted bugs (an inverted ML-KEM verdict) passes the proofs and is caught only by
-  the tests.
+- **Proved**, of the contracts: an honest exchange succeeds. When P-384 accepts both secrets and
+  both ECDHs succeed, all three functions return `Success`, for every ML-KEM seed and
+  randomness: the key pair passes the server's check and the client's import. The client's
+  ML-KEM secret is then ML-KEM.Decaps_internal of the server's ciphertext under its key; that
+  it equals the server's is ML-KEM's correctness, a property of the scheme and not of this
+  code, which is **not proved** here, and the ECDH halves' agreement is P-384's, which rests on
+  `GroupLaws`.
+- **Tested only**: the driver's parsing and printing.
 - **Tests**: 2,785 known-answer requests assembled from NIST ACVP and CAVP, Wycheproof and
   C2SP CCTV vectors (RFC 10024 publishes none); 2,269 interoperability checks against OpenSSL
-  3.5.5's SecP384r1MLKEM1024, both ways; 74 malformed requests to the driver. All pass. The key
-  exchange alone is tested: no TLS handshake, alert or key schedule runs.
+  3.5.5's SecP384r1MLKEM1024, both ways; 144 malformed requests to the driver; and the same
+  2,785 requests with the outputs filled first, to see every failure leave them zero. All pass.
+  The key exchange alone is tested: no TLS handshake, alert or key schedule runs. Every one of
+  the thirteen planted bugs (`tools/plant_bugs.py`) fails the build.
 - **Not claimed**: that the code runs in constant time.
 
 The exact statements, with each qualification, are in [docs/CLAIMS.md](docs/CLAIMS.md).
@@ -78,6 +87,7 @@ bazel build //secp384r1mlkem1024 //cli:hybridcli   # exit 0: the proofs check, a
 python3 -I tests/vectors.py bazel-bin/cli/hybridcli
 python3 -I tests/openssl.py bazel-bin/cli/hybridcli 25 1   # rounds, seed; needs OpenSSL 3.5 or later
 python3 -I tests/protocol.py bazel-bin/cli/hybridcli
+python3 -I tests/zeroing.py bazel-bin/cli/hybridcli
 ```
 
 A successful run: the build exits 0, and each test script exits 0 after one summary line,
@@ -85,7 +95,8 @@ A successful run: the build exits 0, and each test script exits 0 after one summ
 ```
 2785 requests (2783 distinct), all passed: 2000 compared with an answer known in full, 785 in part
 OpenSSL 3.5.5 ...: 25 rounds each way, and 1040 + 32 failures; 2269 of 2269 checks agree
-74 malformed requests each stopped the driver with exit status 2; 3 well-formed edge cases and 1 input error; 0 failures
+144 malformed requests each stopped the driver with exit status 2; 3 well-formed edge cases and 1 input error; 0 failures
+2785 requests with the outputs filled with ff first: 1641 successes wrote every output byte as the plain request did, 1144 failures left every output byte zero (...); 0 failures
 ```
 
 (the "failures" of the second line are the invalid keys and points that both sides must refuse;
@@ -95,8 +106,8 @@ From a clean output tree, that build took 5 min 11 s on 8 cores at the previous 
 all of it checking the proofs of Rattle's standard library and of the components. Checking this
 crate's own theorem takes about 7 s, and the driver's theorem and verdict a few seconds more.
 The driver it builds has SHA-256
-`eece95de77e8ac39912d0e2c76d1394bff3007d854da48ebf232f662d07c818c` for us, at these pins. The
-three test scripts take about 5 s together, most of it P-384. Settings for one machine, such as `--jobs`,
+`ec244b8ef0726e2b8a95e90a7cc8a47bfc6516259327b5406d665151b36a6822` for us, at these pins. The
+four test scripts take about 10 s together, most of it P-384. Settings for one machine, such as `--jobs`,
 go in an untracked `user.bazelrc`.
 
 ## Using it
@@ -142,11 +153,13 @@ states and shared secrets by design; its line protocol is described at the head 
 | Path | Contents |
 |---|---|
 | `secp384r1mlkem1024/src/lib.rt` | The public API, its contracts, and the calls into ML-KEM-1024 |
-| `secp384r1mlkem1024/src/combine.rt` | The rest of each function: P-384, the checks, the layout; total, with exact contracts |
-| `secp384r1mlkem1024/specs/Lib.antt` | What the contracts cite: RFC 10024 §4's outputs and outcomes, as functions of P-384's results and ML-KEM-1024's outputs, and the alert of each outcome |
+| `secp384r1mlkem1024/src/combine.rt` | The rest of each function: P-384, the checks, the layout; with exact contracts |
+| `secp384r1mlkem1024/specs/Lib.antt` | What the contracts cite: RFC 10024 §4's outputs and outcomes, as functions of P-384's results and ML-KEM-1024's outputs, those functions of the inputs (by P-384's functions and the FIPS 203 twin), and the alert of each outcome |
+| `secp384r1mlkem1024/lemmas/` | Theorems about the contracts: an honest exchange succeeds (`Exchange.antt`), and the facts about the FIPS 203 twin that it uses (`Mlkem.antt`) |
 | `secp384r1mlkem1024/proofs/` | The default tactic, which answers every goal |
 | `cli/` | The test driver: a proved program, whose verdict covers the executable that the tests run |
-| `tests/` | The known-answer, OpenSSL and protocol tests |
+| `tests/` | The known-answer, OpenSSL, protocol and zeroing tests |
+| `tools/plant_bugs.py` | Plants each of the [planted bugs](docs/CLAIMS.md#planted-bugs) and checks that the build refuses it |
 | `testdata/` | NIST ACVP and CAVP, Wycheproof and CCTV vectors, copied from the components, pinned in [SOURCES.md](SOURCES.md); `testdata/cctv/PROVENANCE.md` is our note on CCTV's file |
 | `docs/` | The claims, the usage notes and the design, as listed above |
 
@@ -156,7 +169,8 @@ states and shared secrets by design; its line protocol is described at the head 
   Rattle libraries.
 - [rattle-p384](https://github.com/mikekelly/rattle-p384) (P-384 ECDH) and
   [rattle-mlkem](https://github.com/mikekelly/rattle-mlkem) (ML-KEM-1024), the two components,
-  and [rattle-sha3](https://github.com/mikekelly/rattle-sha3), which rattle-mlkem uses.
+  and [rattle-sha3](https://github.com/mikekelly/rattle-sha3), which rattle-mlkem uses and whose
+  lemmas on its FIPS 202 twin the theorems here cite.
 - [rattle-x25519mlkem768](https://github.com/mikekelly/rattle-x25519mlkem768): the sibling
   hybrid group of RFC 10024, the recommended one, which this repository follows.
 

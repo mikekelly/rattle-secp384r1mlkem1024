@@ -2,8 +2,8 @@
 
 This document goes through what RFC 10024 (with RFC 9954 and RFC 9846, which it cites, and FIPS
 203) asks of an implementation of SecP384r1MLKEM1024, and says how `secp384r1mlkem1024/` meets
-each requirement, and how sure that is: proved by a contract, checked by the generated proof
-inside a function body (a `prove!`, which is no part of any theorem), or tested. It paraphrases the standards, with section numbers, and quotes only short phrases. The
+each requirement, and how sure that is: proved by a contract or a theorem about the contracts,
+or tested. It paraphrases the standards, with section numbers, and quotes only short phrases. The
 texts that were read are listed, with their hashes, in `SOURCES.md`; the RFCs are Copyright (c)
 the IETF Trust and the persons identified as the documents' authors.
 
@@ -13,6 +13,12 @@ The names below are those of `secp384r1mlkem1024/src/lib.rt` (the public API),
 `ecdh_rcb` (`p384/specs/Ecdh.antt`), its specification of its code; `twin.public_key` and
 `twin.ecdh` (`p384spec/specs/P384.antt`), its P-384 twin; and `RcbLaws`
 (`p384/lemmas/Twin.antt`). Each of the four functions gives an Option: none when it refuses.
+From rattle-mlkem they cite its FIPS 203 twin as `fips` (`fips203/specs/Fips203.antt`:
+`KeyGen_internal`, `Encaps_KeyCheck`, `Encaps_internal`, `Decaps_internal`, the parameter set
+`ML_KEM_1024`) and its import policy for a decapsulation key, `dk_accepted`
+(`mlkem/specs/Lib.antt`). The theorems about the contracts are in
+`secp384r1mlkem1024/lemmas/Exchange.antt`, and the lemmas on the FIPS 203 twin that they use in
+`secp384r1mlkem1024/lemmas/Mlkem.antt`.
 
 ## The shape of the code
 
@@ -22,26 +28,26 @@ one call into ML-KEM-1024 and then hands everything to the function of the same 
 
 ```
 client_share(seed, d, share, private) -> Outcome:
-    generate_1024(seed, ek, dk)                         -- rattle-mlkem
-    combine::client_share(ek, dk, d, share, private)    -- P-384 public_key, layout
+    generate_1024(seed, ek, dk)                          -- rattle-mlkem
+    combine::client_share(ek, dk, d, share, private)     -- P-384 public_key, layout
 
 server_respond(client_share, m, y, server_share, shared) -> Outcome:
-    ek = client_share[97..1665]                          -- prove! { ek ≡ drop 97 client_share } (checked, not a theorem)
+    mlkem_part(client_share, ek)                         -- ensures ek ≡ drop 97 client_share
     accepted = encapsulate_1024(ek, m, ct, k)            -- rattle-mlkem
     combine::server_respond(accepted, ct, k, client_share, y, server_share, shared)
                                                          -- P-384 public_key and ecdh, layout
 
 client_finish(private, server_share, shared) -> Outcome:
-    dk = private[48..3216]; ct = server_share[97..1665]  -- prove! for each (checked, not a theorem)
+    decapsulation_key(private, dk)                       -- ensures dk ≡ drop 48 private
+    mlkem_part(server_share, ct)                         -- ensures ct ≡ drop 97 server_share
     accepted = decapsulate_1024(dk, ct, k)               -- rattle-mlkem
     combine::client_finish(accepted, k, private, server_share, shared)
                                                          -- P-384 ecdh (and public_key if it fails)
 ```
 
-The reason is that rattle-mlkem's functions have no functional contract yet, so a contract can
-name what they gave only if it arrives as a parameter. The functions of `combine.rt` take
-ML-KEM-1024's outputs as parameters, call rattle-p384 (whose `public_key` and `ecdh` have
-functional contracts), and have contracts that fix every byte they write and the outcome:
+The functions of `combine.rt` take ML-KEM-1024's outputs as parameters, call rattle-p384 (whose
+`public_key` and `ecdh` have functional contracts), and have contracts that fix every byte they
+write and the outcome:
 
 ```
 combine::client_share   ensures (result, share.new, private.new)
@@ -58,30 +64,65 @@ combine::client_finish  ensures (result, shared.new)
 the same with `RcbLaws →` in front and the twin's `public_key` and `ecdh` in place of
 `public_key_rcb` and `ecdh_rcb`.
 
-The three exchange functions have the same contracts, with ML-KEM-1024's outputs bound by an
-existential, since a caller cannot name them; for example
+rattle-mlkem's public functions are proved against its FIPS 203 twin:
 
 ```
-server_respond ensures value { (accepted : Bool) × (ct k : List ℕ) × (length ct ≡ 1568) × (length k ≡ 32)
-                               × ((result, server_share.new, shared.new)
-                                   ≡ specs.server_respond (public_key_rcb y)
-                                       (ecdh_rcb y (take 97 client_share)) accepted ct k) }
-               ensures twin  { RcbLaws → (accepted : Bool) × ... (the twin's functions) }
+generate_1024(seed, ek, dk)          ensures (ek.new, dk.new) ≡ fips.KeyGen_internal fips.ML_KEM_1024 (take 32 seed) (drop 32 seed)
+encapsulate_1024(ek, m, ct, secret)  ensures checked: result ≡ fips.Encaps_KeyCheck fips.ML_KEM_1024 ek
+                                     ensures encapsulated: result ≡ true → (secret.new, ct.new) ≡ fips.Encaps_internal fips.ML_KEM_1024 ek m
+decapsulate_1024(dk, ct, secret)     ensures checked: result ≡ dk_accepted fips.ML_KEM_1024 dk
+                                     ensures decapsulated: result ≡ true → secret.new ≡ fips.Decaps_internal fips.ML_KEM_1024 dk ct
 ```
 
-(The source writes each bound variable with its own `(name : List ℕ) ×`.) So the public
-contracts pin down the P-384 parts as functions of the inputs, the layout, the outcomes that
-P-384 decides, that every failure leaves the outputs all zero, and that no function returns an
-outcome that is not its own. They say nothing of ML-KEM-1024's own values: not that the key
-pair comes from the seed, nor that the ciphertext and secret come from the key and `m`, nor
-whether a key was accepted. So they do not say that a valid exchange succeeds, nor that client
-and server agree: a `server_respond` or `client_finish` that returned its side's ML-KEM error,
-with zero outputs, whenever P-384 succeeds would meet them. (`client_share` has no ML-KEM
-error: its contract makes it return `Success` whenever rattle-p384 accepts its secret, with
-some ek and dk of the right lengths in place.) Nor do they promise termination: the exchange
-functions are `#[partial]` and `#[never_panics]`, as rattle-mlkem's are. That the existential
-values are what ML-KEM-1024 wrote follows from the contracts of `combine`, where they are
-parameters, together with the short bodies that pass them on, which are read, not proved.
+So the three exchange functions state ML-KEM-1024's values and verdicts as the twin's, in the
+same two clauses:
+
+```
+client_share   ensures value { (result, share.new, private.new)
+                               ≡ specs.client_share_of public_key_rcb mlkem_seed ecdh_secret }
+               ensures twin  { RcbLaws → (result, share.new, private.new)
+                               ≡ specs.client_share_of twin.public_key mlkem_seed ecdh_secret }
+server_respond ensures value { (result, server_share.new, shared.new)
+                               ≡ specs.server_respond_of public_key_rcb ecdh_rcb client_share m ecdh_secret }
+               ensures twin  { RcbLaws → … specs.server_respond_of twin.public_key twin.ecdh … }
+client_finish  ensures value { (result, shared.new)
+                               ≡ specs.client_finish_of public_key_rcb ecdh_rcb private server_share }
+               ensures twin  { RcbLaws → … specs.client_finish_of twin.public_key twin.ecdh … }
+```
+
+where `specs/Lib.antt` defines, with P-384's public key and ECDH as parameters pk and dh,
+
+```
+mlkem_keys seed = fips.KeyGen_internal fips.ML_KEM_1024 (take 32 seed) (drop 32 seed)
+client_share_of pk seed d = specs.client_share (pk d) (mlkem_keys seed).0 (mlkem_keys seed).1 d
+server_respond_of pk dh share m y =
+    specs.server_respond (pk y) (dh y (take 97 share))
+      (fips.Encaps_KeyCheck fips.ML_KEM_1024 (drop 97 share))
+      (fips.Encaps_internal fips.ML_KEM_1024 (drop 97 share) m).1
+      (fips.Encaps_internal fips.ML_KEM_1024 (drop 97 share) m).0
+client_finish_of pk dh private server_share =
+    specs.client_finish (pk (take 48 private)) (dh (take 48 private) (take 97 server_share))
+      (dk_accepted fips.ML_KEM_1024 (drop 48 private))
+      (fips.Decaps_internal fips.ML_KEM_1024 (drop 48 private) (drop 97 server_share))
+```
+
+(Encaps_internal gives (K, c), the secret first.) When a key is refused, `specs.server_respond`
+and `specs.client_finish` ignore the ciphertext and the secret, so these hold although
+rattle-mlkem's contracts say nothing of what it wrote then. Each follows from `combine`'s
+contract, rattle-mlkem's and the helpers', by the default tactic. The contracts cite these
+definitions, rather than spelling them out, so that the theorems about an exchange below are
+about the very statements that the contracts make.
+
+So the public contracts pin down every byte of every output as a function of the inputs, the
+layout, every outcome, that every failure leaves the outputs all zero, and that no function
+returns an outcome that is not its own. Until rattle-mlkem had these contracts, the clauses of
+the same names bound ML-KEM-1024's outputs by an existential, some values of the right lengths,
+and said nothing of whether a key was accepted: a `server_respond` or `client_finish` that
+reported its ML-KEM error whenever P-384 succeeded would have met them (planted bug 5 was such a
+function, and passed the proofs). Each clause now implies the one that it replaced, since the
+twin's values have those lengths (`client_share-existential`, `server_respond-existential` and
+`client_finish-existential` in `lemmas/Exchange.antt`). The exchange functions are total, as
+rattle-mlkem's functions are: its SampleNTT stops after 2^64 steps, as its twin does.
 
 ### What the P-384 parts mean: three levels
 
@@ -113,27 +154,43 @@ the twin's answer as SEC 1's dQ. So wherever this repository says that the P-384
 SP 800-56A's, it means the `twin` clause, and, for the scalar multiple to be SEC 1's dQ,
 `GroupLaws` too.
 
-The `prove!`s in `server_respond` and `client_finish` state that the local arrays `ek`, `dk`
-and `ct` hold the intended parts of the inputs just before the ML-KEM-1024 call
-(`client_share` passes `mlkem_seed` on unchanged, and needs none). That is checked by the
-generated proof, which must meet each `prove!` as a goal, but it is not a theorem: Rattle's
-threat model (`rattle/docs/THREAT_MODEL_DETAILS.md`, "What isn't claimed") says that a
-`prove!` is a hint for the generated proof and no part of any theorem, since only the untrusted
-generator turns it into a goal. Moving each slice into a helper whose contract states it would
-make it one. That the calls receive those arrays, and that their outputs are what reaches
-`combine`, is by inspection of each body, a few lines long, and by the tests (planted bug 5 in
-[CLAIMS.md](CLAIMS.md#planted-bugs) inverts `accepted` there, and passes the proofs).
+The helpers `mlkem_part` and `decapsulation_key` copy the ML-KEM-1024 parts out of the inputs,
+and their contracts state which bytes: `part.new ≡ drop 97 share.now` (the client's
+encapsulation key, or the server's ciphertext) and `dk.new ≡ drop 48 private.now`
+(`client_share` passes `mlkem_seed` on unchanged, and needs none). Until this version these were
+`prove!`s in the bodies, which the generated proof had to meet but which, by Rattle's threat
+model (`rattle/docs/THREAT_MODEL_DETAILS.md`, "What isn't claimed"), are no part of any
+theorem; a helper's contract is.
 
-### When rattle-mlkem has functional contracts
+### An honest exchange
 
-rattle-mlkem's FIPS 203 twin (`fips203/specs/Fips203.antt`) defines `KeyGen_internal`,
-`Encaps_internal`, `Encaps_KeyCheck`, `Decaps_KeyCheck` and `Decaps_internal`, and
-rattle-mlkem is proving its kernels against it; its public functions have no functional
-contract yet. Once `generate_1024`, `encapsulate_1024` and `decapsulate_1024` have contracts
-in those terms, the existentials can be replaced by the twin's values with no change to
-`specs/` or `combine.rt`, as rattle-x25519mlkem768's DESIGN.md shows for its group. For
-`client_finish`, the acceptance of a decapsulation key would have to include rattle-mlkem's
-stricter import policy (below), unless that changes.
+The contracts state each function alone. `lemmas/Exchange.antt` composes their right sides,
+`client_share_of`, `server_respond_of` and `client_finish_of`, with P-384's public key and ECDH
+as parameters (so that the theorems hold of the `value` and the `twin` clauses alike), and
+proves `honest-exchange`: when P-384 accepts the client's secret d and the server's y, with public keys
+Q and Q' of 97 bytes, and ECDH succeeds on both sides, giving Z to the server and Z' to the
+client, then for every seed and every m
+
+- the client returns `Success`, with the share Q ‖ ek and the state d ‖ dk, for (ek, dk) =
+  ML-KEM.KeyGen_internal of its seed;
+- the server, given that share, returns `Success`, with the share Q' ‖ c and the secret Z ‖ K,
+  for (K, c) = ML-KEM.Encaps_internal(ek, m): ek passes FIPS 203 §7.2's check
+  (`keygen-ek-checked` in `lemmas/Mlkem.antt`);
+- the client, given that share, returns `Success`, with the secret
+  Z' ‖ ML-KEM.Decaps_internal(dk, c): dk passes rattle-mlkem's import (`keygen-dk-accepted`).
+
+Both checks come down to one property of FIPS 203's codec, proved of the twin:
+ByteEncode₁₂(ByteDecode₁₂(ByteEncode₁₂(F))) = ByteEncode₁₂(F) for every F, since ByteEncode₁₂
+writes each coefficient mod q and ByteDecode₁₂ reads it back mod q; ek's t̂ and dk's ŝ and t̂ are
+such encodings, and dk's hash is H(ek) by construction.
+
+`honest-agreement` adds that the two secrets are then equal if Z' = Z and
+Decaps_internal(dk, c) = K. Neither is this code's: Z' = Z is P-384's agreement, d(yG) = y(dG),
+which rests on the group laws that rattle-p384 does not prove (`GroupLaws`, and that ECDH of a
+valid secret with a valid public key succeeds); Decaps_internal(dk, c) = K is ML-KEM's
+correctness, a property of the scheme, which fails with a small probability that FIPS 203 gives
+for each parameter set, so it is no theorem for every input, and rattle-mlkem's twin states
+none. The tests check agreement on every exchange that they run, here and against OpenSSL.
 
 ## RFC 10024 §4.1, the client's share
 
@@ -146,9 +203,8 @@ RFC 9846 §4.3.8.2 encodes the point as the octet 4 followed by x and y, each in
 big-endian, padded with zeros. rattle-p384's `public_key` writes exactly that (SEC 1's encoding,
 in its twin). `client_share(mlkem_seed, ecdh_secret, share, private)`: on `Success`, the
 public contract says `share.new ≡ q ++ ek` with `public_key_rcb ecdh_secret ≡ some q` (or the
-twin's `public_key`, given `RcbLaws`), for some `ek` with `length ek ≡ 1568`. That this `ek` is
-what `generate_1024` wrote follows from `combine::client_share`'s contract, where `ek` is a
-parameter, and the body that passes it on.
+twin's `public_key`, given `RcbLaws`), for `ek` the encapsulation key of
+`fips.KeyGen_internal fips.ML_KEM_1024 (take 32 mlkem_seed) (drop 32 mlkem_seed)`, 1568 bytes.
 Planted bugs 1 and 4 put the server's share and the shared secret in X25519MLKEM768's order;
 each fails the build.
 
@@ -161,8 +217,8 @@ than panic or reduce it modulo n (which would bias it). A caller that draws unif
 n − 1 (accepted, with the public keys G and −G).
 
 `mlkem_seed` is d ‖ z of FIPS 203's ML-KEM.KeyGen_internal (Algorithm 16), so `ek` and `dk`
-are that algorithm's outputs for that randomness: rattle-mlkem's `generate_1024`, tested here
-against NIST's ACVP keyGen vectors through the hybrid (`tests/vectors.py`).
+are that algorithm's outputs for that randomness, as the contract says by rattle-mlkem's twin;
+tested here against NIST's ACVP keyGen vectors through the hybrid (`tests/vectors.py`).
 
 ### What the client keeps
 
@@ -186,22 +242,24 @@ encoded as the client's is, followed by the ML-KEM ciphertext from encapsulating
 client's encapsulation key (1568 bytes), 1665 bytes in all.
 
 `server_respond(client_share, m, ecdh_secret, server_share, shared)`: the encapsulation key is
-`drop 97 client_share` (the `prove!` before the call, checked by the generated proof but not a
-theorem), and on `Success` the public contract
-says `server_share.new ≡ q ++ ct`, q being the server's public key and `ct` some list of 1568
-bytes; `combine::server_respond`'s contract, where `ct` is a parameter, and the body that
-passes on what `encapsulate_1024` wrote, make it that ciphertext. Planted bug 2 takes the encapsulation key from the start of the
-share instead, and the generated proof refuses its `prove!`. `m` is the randomness of ML-KEM.Encaps_internal
-(Algorithm 17). A refused server secret gives `InvalidEcdhSecret`, an internal error.
+`drop 97 client_share` (by `mlkem_part`'s contract), and on `Success` the public contract says
+`server_share.new ≡ q ++ c`, q being the server's public key and (K, c) =
+`fips.Encaps_internal fips.ML_KEM_1024 (drop 97 client_share) m`. Planted bug 2 takes the
+encapsulation key from the start of the share instead, and the build refuses `mlkem_part`'s
+contract. `m` is the randomness of ML-KEM.Encaps_internal (Algorithm 17). A refused server
+secret gives `InvalidEcdhSecret`, an internal error.
 
 **The encapsulation key check.** §4.2 requires the server to perform FIPS 203 §7.2's
 encapsulation key check and to abort with illegal_parameter if it fails. rattle-mlkem's
 `encapsulate_1024` performs that check (§7.2's modulus check; its type check is the array's
-size) and returns false if it fails. `combine::server_respond` then returns
-`InvalidEncapsulationKey`, unless P-384 failed first, and `alert(InvalidEncapsulationKey) ≡
-some 47`, illegal_parameter. Proved, by `combine::server_respond`'s contract, where `accepted`
-is a parameter. Tested: CCTV's 1,040 test cases and ACVP's 5 invalid keys fail, ACVP's valid
-ones pass; OpenSSL refuses CCTV's 1,040 too.
+size) and returns its result, `fips.Encaps_KeyCheck`. `combine::server_respond` then returns
+`InvalidEncapsulationKey` if it is false, unless P-384 failed first, and
+`alert(InvalidEncapsulationKey) ≡ some 47`, illegal_parameter. Proved: `server_respond`'s
+contract states the outcome with `fips.Encaps_KeyCheck fips.ML_KEM_1024 (drop 97 client_share)`;
+planted bug 5, which inverts the verdict on its way to `combine`, fails the build. An
+encapsulation key that `client_share` made always passes (`keygen-ek-checked`). Tested: CCTV's
+1,040 test cases and ACVP's 5 invalid keys fail, ACVP's valid ones pass; OpenSSL refuses CCTV's
+1,040 too.
 
 **Lengths, and malformed messages.** §4.2 requires the client to check that the ciphertext's
 length matches the group, and to abort with illegal_parameter if not. Here the lengths are in
@@ -217,10 +275,12 @@ semantically invalid, as a key_exchange value of the wrong length for its group 
 decapsulation fails for any other reason. rattle-mlkem's `decapsulate_1024` returns false if
 the decapsulation key fails FIPS 203 §7.3's hash check, or if it holds a coefficient of s or t
 that is not below q: a policy that rattle-mlkem takes from SymCrypt, stricter than FIPS 203,
-which checks only the key's length and hash. `combine::client_finish` then returns
-`InvalidDecapsulationKey`, and `alert(InvalidDecapsulationKey) ≡ some 80`, internal_error. A
-key that `client_share` made always passes; failing it means that the client's state was
-damaged. Tested both ways: ACVP's 5 keys with a modified H, and keys with a coefficient of s,
+which checks only the key's length and hash. It returns `dk_accepted fips.ML_KEM_1024 dk`, that
+policy stated precisely, and `client_finish`'s contract states the outcome with it:
+`combine::client_finish` returns `InvalidDecapsulationKey` when it is false, unless ECDH failed
+first, and `alert(InvalidDecapsulationKey) ≡ some 80`, internal_error. A key that
+`client_share` made always passes (`keygen-dk-accepted`, proved of the twin), so failing it
+means that the client's state was damaged. Tested both ways: ACVP's 5 keys with a modified H, and keys with a coefficient of s,
 or of t with H recomputed, of 3328 (accepted) and 3329 (`InvalidDecapsulationKey`).
 
 **Implicit rejection.** A ciphertext that does not decrypt is not a failure: ML-KEM's implicit
@@ -251,11 +311,13 @@ shared secret, 48 + 32 = 80 bytes. The ECDHE shared secret is the x-coordinate o
 point as an octet string, as RFC 9846 §7.4.2 defines it: SP 800-56A's ECC CDH primitive, the
 x-coordinate in the field's fixed length, whose leading zeros "MUST NOT be truncated".
 
-On `Success`, `server_respond`'s contract says `shared.new ≡ z ++ k` with
-`ecdh_rcb y (take 97 client_share) ≡ some z`, and `client_finish`'s says `shared.new ≡ z ++ k`
-with `ecdh_rcb (take 48 private) (take 97 server_share) ≡ some z`, for some `k` of length 32:
-what ML-KEM-1024 gave, by `combine`'s contracts, where `k` is a parameter, and the bodies that
-pass it on. rattle-p384 writes z as 48 octets, leading zeros kept (SEC 1's field
+On `Success`, `server_respond`'s contract says `shared.new ≡ z ++ K` with
+`ecdh_rcb y (take 97 client_share) ≡ some z` and K the secret of
+`fips.Encaps_internal fips.ML_KEM_1024 (drop 97 client_share) m`, and `client_finish`'s says
+`shared.new ≡ z ++ K'` with `ecdh_rcb (take 48 private) (take 97 server_share) ≡ some z` and
+K' = `fips.Decaps_internal fips.ML_KEM_1024 (drop 48 private) (drop 97 server_share)`. That K'
+is K in an honest exchange is ML-KEM's correctness ([An honest exchange](#an-honest-exchange)).
+rattle-p384 writes z as 48 octets, leading zeros kept (SEC 1's field
 element encoding in its twin). Plain concatenation, with no length fields, as RFC 9954 §3.3
 has it; `++` on lists of bytes is exactly that.
 
@@ -270,8 +332,8 @@ and it is `InvalidEcdhShare` here.
 In choosing the outcome, the party's own P-384 secret is judged first, then the peer's point,
 then ML-KEM-1024's verdict; the ML-KEM call has already run. RFC 10024 does not say which
 failure to report when several occur, so this is a local policy. It puts the outcomes that
-P-384's contracts decide before ML-KEM-1024's, so that the public contracts state them without
-a condition on ML-KEM-1024. It does not put every fault of the party's own first: a refused
+P-384 decides before ML-KEM-1024's, so that ML-KEM-1024's verdict decides the outcome only when
+P-384 has succeeded. It does not put every fault of the party's own first: a refused
 P-384 secret (internal_error) comes before an invalid peer point (illegal_parameter), but an
 invalid peer point comes before a refused decapsulation key, so `client_finish` with both
 returns `InvalidEcdhShare` (illegal_parameter). `client_finish` tells its own fault from the server's only when ECDH
@@ -282,9 +344,9 @@ key with both.
 
 Every outcome but `Success` leaves the outputs all zero: `share` (1665) and `private` (3216)
 from `client_share`, `server_share` (1665) and `shared` (80) from `server_respond`, `shared`
-from `client_finish` (proved: the specification's other cases; not tested, since the driver's
-buffers start at zero and on a failure it prints only the outcome and the alert, not the
-buffers). So a caller that ignored the
+from `client_finish` (proved: the specification's other cases; and tested by
+`tests/zeroing.py`, which fills the outputs with ff before each call of the known-answer test
+and finds every failure's outputs zero). So a caller that ignored the
 outcome would get zeros, not a secret or a partial share. The temporaries are a different
 matter (see the [deployment notes](USAGE.md#deployment-notes)).
 
@@ -341,5 +403,11 @@ first coefficient of s that is not below q.
   SecP384r1MLKEM1024): a caller can pass the same P-384 secret to `client_share` and use
   rattle-p384 for the other group, but nothing here tests that use.
 - `RcbLaws`, the `twin` clauses' premise, and `GroupLaws`, on which reading the twin's window
-  as SEC 1's dQ rests: rattle-p384's to prove.
+  as SEC 1's dQ rests: rattle-p384's to prove. With them, the P-384 premises of
+  `honest-exchange` and `honest-agreement` (that the two secrets are accepted, that ECDH of a
+  valid secret with the other's public key succeeds, and that the two ECDH results agree) could
+  be discharged.
+- ML-KEM's correctness, that decapsulation recovers the encapsulated secret: a property of the
+  scheme, which fails with a small probability, and which rattle-mlkem's twin does not state.
+  `honest-agreement` takes it as a premise.
 - FIPS 140 validation: nothing here establishes module compliance.

@@ -26,8 +26,9 @@ pub enum Outcome { Success, InvalidEcdhSecret, InvalidEcdhShare,
   point; ML-KEM-1024 encapsulates to the client's ek with randomness `m` (FIPS 203's
   ML-KEM.Encaps_internal, after §7.2's check of the key). On `Success`, `server_share` =
   Q' ‖ ct and `shared` = Z ‖ K, Z being the x-coordinate of the ECDH result in 48 octets.
-- `client_finish`: d meets the server's point, and ML-KEM-1024 decapsulates ct with dk
-  (FIPS 203's ML-KEM.Decaps). On `Success`, `shared` = Z ‖ K.
+- `client_finish`: d meets the server's point, and ML-KEM-1024 checks dk (FIPS 203 §7.3's hash
+  check, and rattle-mlkem's stricter import) and decapsulates ct with it (FIPS 203's
+  ML-KEM.Decaps_internal). On `Success`, `shared` = Z ‖ K.
 
 ECDHE comes first in every concatenation, as RFC 10024 §4 has it for this group (X25519MLKEM768
 puts ML-KEM first). The 80-byte `shared` goes into the TLS 1.3 key schedule in place of the
@@ -45,12 +46,12 @@ the handshake, with the alert that `alert` gives.
 | `InvalidEcdhSecret` | all three | the party's own P-384 secret is refused: not in [1, n − 1] (or its public key is the point at infinity, which no such secret gives, though that is not proved). From `client_share`, draw a new secret; from the other two, the party's state is damaged | `internal_error` (80) | |
 | `InvalidEcdhShare` | `server_respond`, `client_finish` | the peer's P-384 point fails validation (not 04 ‖ x ‖ y, a coordinate not below p, or not on the curve), or the ECDH result is the point at infinity | `illegal_parameter` (47) | §4.2, §4.3 |
 | `InvalidEncapsulationKey` | `server_respond` | the client's ML-KEM-1024 encapsulation key fails FIPS 203 §7.2's check | `illegal_parameter` (47) | §4.2 |
-| `InvalidDecapsulationKey` | `client_finish` | ML-KEM-1024 rejects the client's own decapsulation key: it fails FIPS 203 §7.3's hash check or, under rattle-mlkem's import policy, which is stricter than FIPS 203, holds a coefficient of s or t not below q. The client's state is damaged | `internal_error` (80) | §4.2 |
+| `InvalidDecapsulationKey` | `client_finish` | ML-KEM-1024 rejects the client's own decapsulation key: it fails FIPS 203 §7.3's hash check or, under rattle-mlkem's import policy, which is stricter than FIPS 203, holds a coefficient of s or t not below q. A key that `client_share` made always passes, so the client's state is damaged | `internal_error` (80) | §4.2 |
 
 In choosing the outcome, the party's own P-384 secret is judged first, then the peer's point,
 then ML-KEM-1024's verdict (the ML-KEM call runs first). RFC 10024 does not say which failure to
-report when several occur, so this is a local policy; it makes the P-384 outcomes, whose
-contracts are functional, independent of ML-KEM-1024's.
+report when several occur, so this is a local policy; ML-KEM-1024's verdict decides the outcome
+only when P-384 has succeeded.
 
 **Why the P-384 secret is an outcome.** The secrets are the caller's randomness. RFC 9846
 §7.4.2 points to SP 800-56A, whose key pairs have a secret in [1, n − 1], and rattle-p384
