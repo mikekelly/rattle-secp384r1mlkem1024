@@ -4,7 +4,7 @@ answering every request before them, and nothing else does.
     python3 -I tests/protocol.py bazel-bin/cli/hybridcli
 
 Each malformed line is sent between two well-formed ones. Among them: each field of each
-request one byte short and one byte long, empty, with an odd number of digits, or with a digit
+request (and of its `-filled` form) one byte short and one byte long, empty, with an odd number of digits, or with a digit
 that is not hex; a field missing or extra; two spaces, a leading or trailing space, a tab or a
 carriage return; and unknown or misspelled requests. It also checks that empty lines are
 skipped, that the last line needs no newline, and that hex digits may be upper case; and that
@@ -27,7 +27,8 @@ def malformed_lines(share, private, server_share):
 
     # (template, its fields) for each request; each field in turn gets each variant.
     requests = [("client", [SEED, SECRET]), ("server", [share, M, SECRET]),
-                ("finish", [private, server_share])]
+                ("finish", [private, server_share]), ("client-filled", [SEED, SECRET]),
+                ("server-filled", [share, M, SECRET]), ("finish-filled", [private, server_share])]
     lines = []
     for word, fields in requests:
         for i, value in enumerate(fields):
@@ -38,7 +39,7 @@ def malformed_lines(share, private, server_share):
                   word + " " + " ".join(fields) + " ", word + "\t" + " ".join(fields),
                   word + " " + " ".join(fields) + "\r", word.upper() + " " + " ".join(fields)]
     lines += [f"keygen {SEED} {SECRET}", f"respond {share} {M} {SECRET}", f"clients {SEED} {SECRET}",
-              "x", " "]
+              f"client-filed {SEED} {SECRET}", "x", " "]
     return lines
 
 

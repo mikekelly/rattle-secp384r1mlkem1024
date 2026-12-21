@@ -21,6 +21,12 @@
 //! `invalid-ecdh-share illegal_parameter`, `invalid-encapsulation-key illegal_parameter` and
 //! `invalid-decapsulation-key internal_error`.
 //!
+//! `client-filled`, `server-filled` and `finish-filled` take the same fields as `client`,
+//! `server` and `finish`, but fill the outputs with the byte ff before the call, and print the
+//! outcome's name (`success`, or one of the four above) and then every output in hex, whatever
+//! the outcome: `OUTCOME SHARE PRIVATE`, `OUTCOME SERVERSHARE SHARED` and `OUTCOME SHARED`. The
+//! tests use them to see that a failure leaves every output byte zero.
+//!
 //! Every byte string is in hex, of exactly the length given: the library's types fix the
 //! lengths, so a value of another length is a malformed request here (a TLS caller would send
 //! illegal_parameter). Hex is read in either case and printed in lower case. Fields are split
@@ -119,16 +125,6 @@ mod text {
         out
     }
 
-    /// The two words, a space between them, and a newline.
-    pub fn word_pair(first: &[u8], second: &[u8]) -> Vec<u8> {
-        let mut out = Vec::new();
-        out.extend_from_slice(first);
-        out.push(b' ');
-        out.extend_from_slice(second);
-        out.push(b'\n');
-        out
-    }
-
     /// The pieces of `text` between each `sep`: one more than there are separators.
     pub fn split(text: &[u8], sep: u8) -> Vec<Vec<u8>> {
         let mut parts = Vec::new();
@@ -150,9 +146,8 @@ mod text {
     }
 }
 
-/// The line for an exchange that failed: the outcome, and the alert that
-/// `secp384r1mlkem1024::alert` gives for it.
-fn failure(outcome: Outcome) -> Vec<u8> {
+/// The name of an outcome, as the protocol prints it.
+fn outcome_name(outcome: Outcome) -> Vec<u8> {
     let name: &[u8] = match outcome {
         Outcome::Success => b"success",
         Outcome::InvalidEcdhSecret => b"invalid-ecdh-secret",
@@ -160,13 +155,45 @@ fn failure(outcome: Outcome) -> Vec<u8> {
         Outcome::InvalidEncapsulationKey => b"invalid-encapsulation-key",
         Outcome::InvalidDecapsulationKey => b"invalid-decapsulation-key",
     };
+    let mut out = Vec::new();
+    out.extend_from_slice(name);
+    out
+}
+
+/// The line for an exchange that failed: the outcome, and the alert that
+/// `secp384r1mlkem1024::alert` gives for it.
+fn failure(outcome: Outcome) -> Vec<u8> {
     let alert: &[u8] = match secp384r1mlkem1024::alert(outcome) {
         Some(47) => b"illegal_parameter",
         Some(80) => b"internal_error",
         Some(_) => b"other",
         None => b"none",
     };
-    text::word_pair(name, alert)
+    let mut out = outcome_name(outcome);
+    out.push(b' ');
+    out.extend_from_slice(alert);
+    out.push(b'\n');
+    out
+}
+
+/// The outcome's name, a space and the bytes in hex, and a newline.
+fn outcome_line(outcome: Outcome, bytes: &[u8]) -> Vec<u8> {
+    let mut out = outcome_name(outcome);
+    out.push(b' ');
+    text::push_hex(&mut out, bytes);
+    out.push(b'\n');
+    out
+}
+
+/// The outcome's name and the two byte strings in hex, separated by spaces, and a newline.
+fn outcome_pair(outcome: Outcome, first: &[u8], second: &[u8]) -> Vec<u8> {
+    let mut out = outcome_name(outcome);
+    out.push(b' ');
+    text::push_hex(&mut out, first);
+    out.push(b' ');
+    text::push_hex(&mut out, second);
+    out.push(b'\n');
+    out
 }
 
 /// `client SEED SECRET`
@@ -205,6 +232,36 @@ fn finish(private: &[u8], server_share: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
+/// `client-filled SEED SECRET`
+fn client_filled(seed: &[u8], secret: &[u8]) -> Option<Vec<u8>> {
+    let seed = text::unhex_array::<64>(seed)?;
+    let secret = text::unhex_array::<48>(secret)?;
+    let mut share = [0xffu8; 1665];
+    let mut private = [0xffu8; 3216];
+    let outcome = secp384r1mlkem1024::client_share(&seed, &secret, &mut share, &mut private);
+    Some(outcome_pair(outcome, &share, &private))
+}
+
+/// `server-filled SHARE M SECRET`
+fn server_filled(share: &[u8], m: &[u8], secret: &[u8]) -> Option<Vec<u8>> {
+    let share = text::unhex_array::<1665>(share)?;
+    let m = text::unhex_array::<32>(m)?;
+    let secret = text::unhex_array::<48>(secret)?;
+    let mut server_share = [0xffu8; 1665];
+    let mut shared = [0xffu8; 80];
+    let outcome = secp384r1mlkem1024::server_respond(&share, &m, &secret, &mut server_share, &mut shared);
+    Some(outcome_pair(outcome, &server_share, &shared))
+}
+
+/// `finish-filled PRIVATE SERVERSHARE`
+fn finish_filled(private: &[u8], server_share: &[u8]) -> Option<Vec<u8>> {
+    let private = text::unhex_array::<3216>(private)?;
+    let server_share = text::unhex_array::<1665>(server_share)?;
+    let mut shared = [0xffu8; 80];
+    let outcome = secp384r1mlkem1024::client_finish(&private, &server_share, &mut shared);
+    Some(outcome_line(outcome, &shared))
+}
+
 /// The line to print for one line of input, or None if it is malformed.
 fn answer(line: &[u8]) -> Option<Vec<u8>> {
     let mut text = line;
@@ -223,6 +280,15 @@ fn answer(line: &[u8]) -> Option<Vec<u8>> {
     }
     if fields.len() == 3 && text::same(fields[0].as_slice(), b"finish") {
         return finish(fields[1].as_slice(), fields[2].as_slice());
+    }
+    if fields.len() == 3 && text::same(fields[0].as_slice(), b"client-filled") {
+        return client_filled(fields[1].as_slice(), fields[2].as_slice());
+    }
+    if fields.len() == 4 && text::same(fields[0].as_slice(), b"server-filled") {
+        return server_filled(fields[1].as_slice(), fields[2].as_slice(), fields[3].as_slice());
+    }
+    if fields.len() == 3 && text::same(fields[0].as_slice(), b"finish-filled") {
+        return finish_filled(fields[1].as_slice(), fields[2].as_slice());
     }
     None
 }

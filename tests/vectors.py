@@ -208,8 +208,8 @@ def key_import_cases(suite, enc, c):
                 suite.exact(f"key import, {name}", request, INVALID_DK)
 
 
-def main():
-    binary = sys.argv[1]
+def build():
+    """Every case, in the order in which they are sent."""
     suite = Suite()
     cdh = driver.cavp_p384()
     mlkem = driver.acvp_mlkem1024()
@@ -244,7 +244,12 @@ def main():
                 f"server {t['public']}{bad_eks[0]} {enc['m']} {driver.scalar(N)}", INVALID_SECRET)
     suite.exact("precedence, d = 0, an invalid point and an invalid decapsulation key",
                 f"finish {driver.scalar(0)}{bad_dk['dk']} {t['public']}{enc['c']}", INVALID_SECRET)
+    return suite
 
+
+def main():
+    binary = sys.argv[1]
+    suite = build()
     failures = suite.run(binary)
     print(suite.summary(failures))
     sys.exit(1 if failures else 0)
