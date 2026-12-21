@@ -14,18 +14,22 @@
 //! `_internal` functions). Sizes are in the types, so a TLS caller checks the length of each
 //! key_exchange value it receives, and sends illegal_parameter if it is wrong, before calling.
 //!
-//! Each of the three exchange functions first calls ML-KEM-1024, which has no functional
-//! contract yet, and passes what it gave to `combine`, whose functions do the rest and have
-//! contracts that say exactly what they write in terms of those values. The contracts here
-//! quantify over ML-KEM-1024's outputs. Each states the P-384 parts twice: unconditionally,
-//! by rattle-p384's specification of its code (`public_key_rcb`, `ecdh_rcb`), and by its P-384
-//! twin given `RcbLaws` (rattle-p384's p384/lemmas/Twin.antt): that the RCB formulas, as
-//! transcribed there, on coordinates below p, compute the twin's affine group law, in its
-//! representation, with coordinates below p, and that the sum is a point of the curve. That
-//! asks more than the RCB paper's completeness theorem, and rattle-p384 does not prove it. The
-//! twin computes dQ by a 4-bit window, which is SEC 1's dQ given `GroupLaws` (closure and
-//! associativity of the affine addition), which rattle-p384 does not prove either and no clause
-//! here assumes.
+//! Each of the three exchange functions first calls ML-KEM-1024 and passes what it gave to
+//! `combine`, whose functions do the rest and have contracts that say exactly what they write
+//! in terms of those values. The contracts here state every output and the outcome as functions
+//! of the inputs: ML-KEM-1024's parts by rattle-mlkem's FIPS 203 twin (`fips`, its
+//! fips203/specs/Fips203.antt), against which rattle-mlkem proves its functions, and with its
+//! stricter import of a decapsulation key, `dk_accepted`. Each states the P-384 parts twice:
+//! unconditionally, by rattle-p384's specification of its code (`public_key_rcb`, `ecdh_rcb`),
+//! in the clause `value`, and by its P-384 twin given `RcbLaws` (rattle-p384's
+//! p384/lemmas/Twin.antt), in the clause `twin`: that the RCB formulas, as transcribed there, on
+//! coordinates below p, compute the twin's affine group law, in its representation, with
+//! coordinates below p, and that the sum is a point of the curve. That asks more than the RCB
+//! paper's completeness theorem, and rattle-p384 does not prove it. The twin computes dQ by a
+//! 4-bit window, which is SEC 1's dQ given `GroupLaws` (closure and associativity of the affine
+//! addition), which rattle-p384 does not prove either and no clause here assumes.
+//!
+//! What the three give together, an honest exchange, is in lemmas/Exchange.antt.
 
 #![targets("x86_64-linux")]
 #![total]
@@ -33,6 +37,8 @@
 ghost { use Rattle.p384spec.specs.P384 as twin };
 ghost { from Rattle.p384.specs.Ecdh use ecdh_rcb, public_key_rcb };
 ghost { from Rattle.p384.specs.Lemmas.Twin use RcbLaws };
+ghost { use Rattle.fips203.specs.Fips203 as fips };
+ghost { from Rattle.mlkem.specs use dk_accepted };
 
 mod combine;
 
@@ -84,22 +90,39 @@ pub fn alert(outcome: Outcome) -> Option<u8>
     }
 }
 
+/// The ML-KEM-1024 part of a key_exchange value of this group, after its 97-byte point (RFC
+/// 10024 §4.1 and §4.2): the client's encapsulation key, or the server's ciphertext.
+fn mlkem_part(share: &[u8; 1665], part: &mut [u8; 1568])
+    ensures { part.new ≡ drop 97 share.now }
+{
+    part.copy_from_slice(share.split_at(97).1);
+}
+
+/// The decapsulation key that the client kept, after the 48 bytes of its P-384 secret.
+fn decapsulation_key(private: &[u8; 3216], dk: &mut [u8; 3168])
+    ensures { dk.new ≡ drop 48 private.now }
+{
+    dk.copy_from_slice(private.split_at(48).1);
+}
+
 /// The client's key_exchange value (RFC 10024 §4.1), `share` = Q ‖ ek, and what it keeps for
 /// `client_finish`, `private` = d ‖ dk, where d is `ecdh_secret`, Q = dG from rattle-p384's
 /// `public_key`, and (ek, dk) is ML-KEM-1024's key pair from `mlkem_seed` = d ‖ z (FIPS 203's
 /// ML-KEM.KeyGen_internal). `InvalidEcdhSecret`, with both all zero, if d is refused.
-#[partial]
-#[never_panics]
 pub fn client_share(mlkem_seed: &[u8; 64], ecdh_secret: &[u8; 48], share: &mut [u8; 1665], private: &mut [u8; 3216]) -> Outcome
     ensures value {
-        (ek : List ℕ) × (dk : List ℕ) × (length ek ≡ 1568) × (length dk ≡ 3168)
-        × ((result, share.new, private.new)
-            ≡ specs.client_share (public_key_rcb ecdh_secret.now) ek dk ecdh_secret.now)
+        (result, share.new, private.new)
+        ≡ specs.client_share (public_key_rcb ecdh_secret.now)
+            (fips.KeyGen_internal fips.ML_KEM_1024 (take 32 mlkem_seed.now) (drop 32 mlkem_seed.now)).0
+            (fips.KeyGen_internal fips.ML_KEM_1024 (take 32 mlkem_seed.now) (drop 32 mlkem_seed.now)).1
+            ecdh_secret.now
     }
     ensures twin {
-        RcbLaws → (ek : List ℕ) × (dk : List ℕ) × (length ek ≡ 1568) × (length dk ≡ 3168)
-        × ((result, share.new, private.new)
-            ≡ specs.client_share (twin.public_key ecdh_secret.now) ek dk ecdh_secret.now)
+        RcbLaws → (result, share.new, private.new)
+        ≡ specs.client_share (twin.public_key ecdh_secret.now)
+            (fips.KeyGen_internal fips.ML_KEM_1024 (take 32 mlkem_seed.now) (drop 32 mlkem_seed.now)).0
+            (fips.KeyGen_internal fips.ML_KEM_1024 (take 32 mlkem_seed.now) (drop 32 mlkem_seed.now)).1
+            ecdh_secret.now
     }
 {
     let mut ek = [0u8; 1568];
@@ -110,28 +133,30 @@ pub fn client_share(mlkem_seed: &[u8; 64], ecdh_secret: &[u8; 48], share: &mut [
 
 /// The server's answer to `client_share` (RFC 10024 §4.2 and §4.3): rattle-p384 makes the
 /// server's point from `ecdh_secret` and takes the client's, its first 97 bytes; ML-KEM-1024
-/// encapsulates to the rest with randomness `m` (FIPS 203's ML-KEM.Encaps_internal, after §7.2's
-/// check). On `Success`, `server_share` = Q' ‖ ct and `shared` = Z ‖ K; otherwise
-/// `InvalidEcdhSecret`, `InvalidEcdhShare` or `InvalidEncapsulationKey`, with both all zero.
-#[partial]
-#[never_panics]
+/// checks the rest, the encapsulation key (FIPS 203 §7.2), and encapsulates to it with
+/// randomness `m` (FIPS 203's ML-KEM.Encaps_internal). On `Success`, `server_share` = Q' ‖ ct
+/// and `shared` = Z ‖ K; otherwise `InvalidEcdhSecret`, `InvalidEcdhShare` or
+/// `InvalidEncapsulationKey`, with both all zero.
 pub fn server_respond(client_share: &[u8; 1665], m: &[u8; 32], ecdh_secret: &[u8; 48], server_share: &mut [u8; 1665], shared: &mut [u8; 80]) -> Outcome
     ensures value {
-        (accepted : Bool) × (ct : List ℕ) × (k : List ℕ) × (length ct ≡ 1568) × (length k ≡ 32)
-        × ((result, server_share.new, shared.new)
-            ≡ specs.server_respond (public_key_rcb ecdh_secret.now)
-                (ecdh_rcb ecdh_secret.now (take 97 client_share.now)) accepted ct k)
+        (result, server_share.new, shared.new)
+        ≡ specs.server_respond (public_key_rcb ecdh_secret.now)
+            (ecdh_rcb ecdh_secret.now (take 97 client_share.now))
+            (fips.Encaps_KeyCheck fips.ML_KEM_1024 (drop 97 client_share.now))
+            (fips.Encaps_internal fips.ML_KEM_1024 (drop 97 client_share.now) m.now).1
+            (fips.Encaps_internal fips.ML_KEM_1024 (drop 97 client_share.now) m.now).0
     }
     ensures twin {
-        RcbLaws → (accepted : Bool) × (ct : List ℕ) × (k : List ℕ) × (length ct ≡ 1568) × (length k ≡ 32)
-        × ((result, server_share.new, shared.new)
-            ≡ specs.server_respond (twin.public_key ecdh_secret.now)
-                (twin.ecdh ecdh_secret.now (take 97 client_share.now)) accepted ct k)
+        RcbLaws → (result, server_share.new, shared.new)
+        ≡ specs.server_respond (twin.public_key ecdh_secret.now)
+            (twin.ecdh ecdh_secret.now (take 97 client_share.now))
+            (fips.Encaps_KeyCheck fips.ML_KEM_1024 (drop 97 client_share.now))
+            (fips.Encaps_internal fips.ML_KEM_1024 (drop 97 client_share.now) m.now).1
+            (fips.Encaps_internal fips.ML_KEM_1024 (drop 97 client_share.now) m.now).0
     }
 {
     let mut ek = [0u8; 1568];
-    ek.copy_from_slice(client_share.split_at(97).1);
-    prove! { ek ≡ drop 97 client_share.now };
+    mlkem_part(client_share, &mut ek);
     let mut ct = [0u8; 1568];
     let mut k = [0u8; 32];
     let accepted = mlkem::encapsulate_1024(&ek, m, &mut ct, &mut k);
@@ -140,32 +165,31 @@ pub fn server_respond(client_share: &[u8; 1665], m: &[u8; 32], ecdh_secret: &[u8
 
 /// The client's shared secret from what it kept, `private`, and the server's key_exchange
 /// value (RFC 10024 §4.3): rattle-p384's ECDH of d, the first 48 bytes of `private`, with the
-/// server's point, the first 97 bytes of `server_share`; ML-KEM-1024 decapsulates the rest of
-/// `server_share` with the rest of `private` (FIPS 203's ML-KEM.Decaps, after §7.3's check).
-/// On `Success`, `shared` = Z ‖ K; otherwise `InvalidEcdhSecret`, `InvalidEcdhShare` or
-/// `InvalidDecapsulationKey`, with `shared` all zero.
-#[partial]
-#[never_panics]
+/// server's point, the first 97 bytes of `server_share`; ML-KEM-1024 checks the rest of
+/// `private`, the decapsulation key (FIPS 203 §7.3's hash check, and rattle-mlkem's stricter
+/// import, `dk_accepted`), and decapsulates the rest of `server_share` with it (FIPS 203's
+/// ML-KEM.Decaps_internal). On `Success`, `shared` = Z ‖ K; otherwise `InvalidEcdhSecret`,
+/// `InvalidEcdhShare` or `InvalidDecapsulationKey`, with `shared` all zero.
 pub fn client_finish(private: &[u8; 3216], server_share: &[u8; 1665], shared: &mut [u8; 80]) -> Outcome
     ensures value {
-        (accepted : Bool) × (k : List ℕ) × (length k ≡ 32)
-        × ((result, shared.new)
-            ≡ specs.client_finish (public_key_rcb (take 48 private.now))
-                (ecdh_rcb (take 48 private.now) (take 97 server_share.now)) accepted k)
+        (result, shared.new)
+        ≡ specs.client_finish (public_key_rcb (take 48 private.now))
+            (ecdh_rcb (take 48 private.now) (take 97 server_share.now))
+            (dk_accepted fips.ML_KEM_1024 (drop 48 private.now))
+            (fips.Decaps_internal fips.ML_KEM_1024 (drop 48 private.now) (drop 97 server_share.now))
     }
     ensures twin {
-        RcbLaws → (accepted : Bool) × (k : List ℕ) × (length k ≡ 32)
-        × ((result, shared.new)
-            ≡ specs.client_finish (twin.public_key (take 48 private.now))
-                (twin.ecdh (take 48 private.now) (take 97 server_share.now)) accepted k)
+        RcbLaws → (result, shared.new)
+        ≡ specs.client_finish (twin.public_key (take 48 private.now))
+            (twin.ecdh (take 48 private.now) (take 97 server_share.now))
+            (dk_accepted fips.ML_KEM_1024 (drop 48 private.now))
+            (fips.Decaps_internal fips.ML_KEM_1024 (drop 48 private.now) (drop 97 server_share.now))
     }
 {
     let mut dk = [0u8; 3168];
-    dk.copy_from_slice(private.split_at(48).1);
-    prove! { dk ≡ drop 48 private.now };
+    decapsulation_key(private, &mut dk);
     let mut ct = [0u8; 1568];
-    ct.copy_from_slice(server_share.split_at(97).1);
-    prove! { ct ≡ drop 97 server_share.now };
+    mlkem_part(server_share, &mut ct);
     let mut k = [0u8; 32];
     let accepted = mlkem::decapsulate_1024(&dk, &ct, &mut k);
     combine::client_finish(accepted, &k, private, server_share, shared)
