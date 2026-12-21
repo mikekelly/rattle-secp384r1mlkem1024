@@ -11,6 +11,8 @@ rattle_library(
         "@rattle_mlkem//mlkem",
         "@rattle_p384//p384",
         "@rattle_p384//p384spec",
+        "@rattle_sha3//fips202",
+        "@rattle_sha3//sha3",
     ],
     visibility = ["//visibility:public"],
 )

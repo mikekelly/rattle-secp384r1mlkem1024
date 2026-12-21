@@ -9,6 +9,8 @@
 -- ML-KEM-1024 has no functional contract yet, so what it gives is a parameter here too: each
 -- function says what the hybrid makes of whatever ML-KEM-1024 gave.
 
+pub mod Lemmas
+
 from RattleGenerated.Prelude use Bool, List, cond, ℕ, ◌++◌, ◌≡◌
 from native.List use replicate
 from std.Option use Option, none, some

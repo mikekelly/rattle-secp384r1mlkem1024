@@ -1,0 +1,168 @@
+-- An exchange between honest parties, as the public contracts of src/lib.rt state it
+-- (`honest-exchange`, `honest-agreement`), and what each clause `value` and `twin` there says
+-- of the existential clause of the same name that it replaced (`*-existential`).
+--
+-- The contracts state each result as a function of the inputs, with P-384's public key and
+-- ECDH by rattle-p384's specification of its code (`public_key_rcb`, `ecdh_rcb`) in the clauses
+-- `value`, and by its twin (`twin.public_key`, `twin.ecdh`) given `RcbLaws` in the clauses
+-- `twin`. The three steps below are those statements with P-384's two functions as parameters,
+-- so each theorem holds of both kinds of clause.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, drop, length, refl, take, true, ℕ, ◌++◌, ◌≡◌
+from native.List use drop_left, length-drop, take_left
+from std.Option use Option, some
+from std.Path use ap, ap₂, sym, ◌∙◌
+from Rattle.fips203.specs.Fips203 use Decaps_internal, Encaps_KeyCheck, Encaps_internal, KeyGen_internal, ML_KEM_1024
+from Rattle.mlkem.specs use dk_accepted
+from Rattle.secp384r1mlkem1024.types use Outcome, Success
+from Rattle.secp384r1mlkem1024.specs use client_finish, client_share, server_respond
+from Rattle.secp384r1mlkem1024.specs.Lemmas.Mlkem use
+    decaps-length, encaps-lengths, keygen-dk-accepted, keygen-ek-checked, keygen-lengths
+
+-- ML-KEM-1024's key pair (ek, dk) from the 64-byte seed d ‖ z: FIPS 203's ML-KEM.KeyGen_internal.
+abbrev pub keys : List ℕ → List ℕ × List ℕ
+keys seed = KeyGen_internal ML_KEM_1024 (take 32 seed) (drop 32 seed)
+
+-- The client's share: the right side of `client_share`'s clauses, for its seed and its P-384
+-- secret d.
+abbrev pub client_step : (List ℕ → Option (List ℕ)) → List ℕ → List ℕ → Outcome × List ℕ × List ℕ
+client_step public_key seed d = client_share (public_key d) (keys seed).0 (keys seed).1 d
+
+-- The server's answer: the right side of `server_respond`'s clauses, for the client's share,
+-- the randomness m and the server's P-384 secret y.
+abbrev pub server_step :
+    (List ℕ → Option (List ℕ)) → (List ℕ → List ℕ → Option (List ℕ)) → List ℕ → List ℕ → List ℕ
+  → Outcome × List ℕ × List ℕ
+server_step public_key ecdh share m y =
+  server_respond (public_key y) (ecdh y (take 97 share))
+    (Encaps_KeyCheck ML_KEM_1024 (drop 97 share))
+    (Encaps_internal ML_KEM_1024 (drop 97 share) m).1
+    (Encaps_internal ML_KEM_1024 (drop 97 share) m).0
+
+-- The client's finish: the right side of `client_finish`'s clauses, for what it kept and the
+-- server's share.
+abbrev pub finish_step :
+    (List ℕ → Option (List ℕ)) → (List ℕ → List ℕ → Option (List ℕ)) → List ℕ → List ℕ
+  → Outcome × List ℕ
+finish_step public_key ecdh private server_share =
+  client_finish (public_key (take 48 private)) (ecdh (take 48 private) (take 97 server_share))
+    (dk_accepted ML_KEM_1024 (drop 48 private))
+    (Decaps_internal ML_KEM_1024 (drop 48 private) (drop 97 server_share))
+
+-- ── An honest exchange ──────────────────────────────────────────────────────────────────
+
+-- An honest exchange succeeds. Let the client draw a seed and a P-384 secret d, and the server
+-- m and a P-384 secret y, and let P-384 accept both secrets, with public keys Q and Q' (97
+-- bytes each), and the ECDH of each side succeed, giving Z to the server and Z' to the client.
+-- Then the client's share is Q ‖ ek and it keeps d ‖ dk, for (ek, dk) ML-KEM-1024's key pair
+-- from its seed; the server, given that share, returns Success with its share Q' ‖ c and the
+-- secret Z ‖ K, for (K, c) = ML-KEM.Encaps_internal(ek, m): the key passes FIPS 203 §7.2's
+-- check; and the client, given that share, returns Success with the secret
+-- Z' ‖ ML-KEM.Decaps_internal(dk, c): its key passes rattle-mlkem's import. No step returns an
+-- error. Nothing here is assumed of ML-KEM-1024: these hold for every seed and every m.
+pub honest-exchange :
+    (public_key : List ℕ → Option (List ℕ)) (ecdh : List ℕ → List ℕ → Option (List ℕ))
+    (seed d m y q q' z z' : List ℕ)
+  → length d ≡ 48 → length q ≡ 97 → length q' ≡ 97
+  → public_key d ≡ some q → public_key y ≡ some q'
+  → ecdh y q ≡ some z → ecdh d q' ≡ some z'
+  → (client_step public_key seed d ≡ (Success, q ++ (keys seed).0, d ++ (keys seed).1))
+  × (server_step public_key ecdh (q ++ (keys seed).0) m y
+      ≡ (Success, q' ++ (Encaps_internal ML_KEM_1024 (keys seed).0 m).1,
+         z ++ (Encaps_internal ML_KEM_1024 (keys seed).0 m).0))
+  × (finish_step public_key ecdh (d ++ (keys seed).1) (q' ++ (Encaps_internal ML_KEM_1024 (keys seed).0 m).1)
+      ≡ (Success, z' ++ Decaps_internal ML_KEM_1024 (keys seed).1 (Encaps_internal ML_KEM_1024 (keys seed).0 m).1))
+honest-exchange public_key ecdh seed d m y q q' z z' ld lq lq' pd py ey ed =
+  let ek = (keys seed).0 in
+  let dk = (keys seed).1 in
+  let K = (Encaps_internal ML_KEM_1024 ek m).0 in
+  let c = (Encaps_internal ML_KEM_1024 ek m).1 in
+  let tq : take 97 (q ++ ek) ≡ q = ap (λ k. take k (q ++ ek)) (sym lq) ∙ take_left q ek in
+  let dq : drop 97 (q ++ ek) ≡ ek = ap (λ k. drop k (q ++ ek)) (sym lq) ∙ drop_left q ek in
+  let td : take 48 (d ++ dk) ≡ d = ap (λ k. take k (d ++ dk)) (sym ld) ∙ take_left d dk in
+  let dd : drop 48 (d ++ dk) ≡ dk = ap (λ k. drop k (d ++ dk)) (sym ld) ∙ drop_left d dk in
+  let tq' : take 97 (q' ++ c) ≡ q' = ap (λ k. take k (q' ++ c)) (sym lq') ∙ take_left q' c in
+  let dq' : drop 97 (q' ++ c) ≡ c = ap (λ k. drop k (q' ++ c)) (sym lq') ∙ drop_left q' c in
+  let ok : Encaps_KeyCheck ML_KEM_1024 ek ≡ true = keygen-ek-checked (take 32 seed) (drop 32 seed) in
+  let acc : dk_accepted ML_KEM_1024 dk ≡ true = keygen-dk-accepted (take 32 seed) (drop 32 seed) in
+  let client : client_step public_key seed d ≡ (Success, q ++ ek, d ++ dk) =
+    ap (λ o. client_share o ek dk d) pd in
+  let server : server_step public_key ecdh (q ++ ek) m y ≡ (Success, q' ++ c, z ++ K) =
+    ap₂ (λ a b. server_respond (public_key y) (ecdh y a) (Encaps_KeyCheck ML_KEM_1024 b)
+                  (Encaps_internal ML_KEM_1024 b m).1 (Encaps_internal ML_KEM_1024 b m).0) tq dq
+      ∙ ap₂ (λ a b. server_respond a b (Encaps_KeyCheck ML_KEM_1024 ek) c K) py ey
+      ∙ ap (λ v. server_respond (some q') (some z) v c K) ok in
+  let finish : finish_step public_key ecdh (d ++ dk) (q' ++ c) ≡ (Success, z' ++ Decaps_internal ML_KEM_1024 dk c) =
+    ap₂ (λ a b. client_finish (public_key a) (ecdh a (take 97 (q' ++ c))) (dk_accepted ML_KEM_1024 b)
+                  (Decaps_internal ML_KEM_1024 b (drop 97 (q' ++ c)))) td dd
+      ∙ ap₂ (λ a b. client_finish (public_key d) (ecdh d a) (dk_accepted ML_KEM_1024 dk) (Decaps_internal ML_KEM_1024 dk b)) tq' dq'
+      ∙ ap₂ (λ a b. client_finish a b (dk_accepted ML_KEM_1024 dk) (Decaps_internal ML_KEM_1024 dk c)) pd ed
+      ∙ ap (λ v. client_finish (some q) (some z') v (Decaps_internal ML_KEM_1024 dk c)) acc in
+  (client, server, finish)
+
+-- The two sides of an honest exchange derive the same secret given two facts that are not this
+-- code's: that their ECDH halves agree, Z' = Z, which is P-384's (it rests on the group laws,
+-- which rattle-p384 does not prove), and that the client's decapsulation of the server's
+-- ciphertext gives the server's secret, Decaps_internal(dk, c) = K, which is ML-KEM-1024's
+-- correctness, a property of the scheme (FIPS 203 bounds the probability that it fails), of
+-- which the twin has no theorem.
+pub honest-agreement :
+    (public_key : List ℕ → Option (List ℕ)) (ecdh : List ℕ → List ℕ → Option (List ℕ))
+    (seed d m y q q' z z' : List ℕ)
+  → length d ≡ 48 → length q ≡ 97 → length q' ≡ 97
+  → public_key d ≡ some q → public_key y ≡ some q'
+  → ecdh y q ≡ some z → ecdh d q' ≡ some z'
+  → z' ≡ z
+  → Decaps_internal ML_KEM_1024 (keys seed).1 (Encaps_internal ML_KEM_1024 (keys seed).0 m).1
+    ≡ (Encaps_internal ML_KEM_1024 (keys seed).0 m).0
+  → (finish_step public_key ecdh (client_step public_key seed d).2
+       (server_step public_key ecdh (client_step public_key seed d).1 m y).1).1
+    ≡ (server_step public_key ecdh (client_step public_key seed d).1 m y).2
+honest-agreement public_key ecdh seed d m y q q' z z' ld lq lq' pd py ey ed zz kk =
+  let h = honest-exchange public_key ecdh seed d m y q q' z z' ld lq lq' pd py ey ed in
+  let ek = (keys seed).0 in
+  let dk = (keys seed).1 in
+  let K = (Encaps_internal ML_KEM_1024 ek m).0 in
+  let c = (Encaps_internal ML_KEM_1024 ek m).1 in
+  let share : (client_step public_key seed d).1 ≡ q ++ ek = ap (λ t. t.1) h.0 in
+  let private : (client_step public_key seed d).2 ≡ d ++ dk = ap (λ t. t.2) h.0 in
+  let answer : server_step public_key ecdh (client_step public_key seed d).1 m y ≡ (Success, q' ++ c, z ++ K) =
+    ap (λ s. server_step public_key ecdh s m y) share ∙ h.1 in
+  ap₂ (λ p a. (finish_step public_key ecdh p a.1).1) private answer
+    ∙ ap (λ t. t.1) h.2
+    ∙ ap₂ (λ a b. a ++ b) zz kk
+    ∙ sym (ap (λ t. t.2) answer)
+
+-- ── The clauses that these replaced ─────────────────────────────────────────────────────
+
+-- Until rattle-mlkem's public functions had contracts, the clauses `value` and `twin` of the
+-- three exchange functions bound ML-KEM-1024's outputs by an existential: some values of the
+-- right lengths. Each new clause implies the old one of the same name, since the twin's values
+-- have those lengths. For `client_share`, the seed is the 64-byte array `mlkem_seed`.
+pub client_share-existential :
+    (key : Option (List ℕ)) (seed d : List ℕ) (r : Outcome × List ℕ × List ℕ)
+  → length seed ≡ 64
+  → r ≡ client_share key (keys seed).0 (keys seed).1 d
+  → (ek : List ℕ) × (dk : List ℕ) × (length ek ≡ 1568) × (length dk ≡ 3168) × (r ≡ client_share key ek dk d)
+client_share-existential key seed d r hs h =
+  let ls = keygen-lengths (take 32 seed) (drop 32 seed) (length-drop 32 seed ∙ omega hs) in
+  ((keys seed).0, (keys seed).1, ls.0, ls.1, h)
+
+pub server_respond-existential :
+    (key dh : Option (List ℕ)) (ek m : List ℕ) (r : Outcome × List ℕ × List ℕ)
+  → r ≡ server_respond key dh (Encaps_KeyCheck ML_KEM_1024 ek)
+          (Encaps_internal ML_KEM_1024 ek m).1 (Encaps_internal ML_KEM_1024 ek m).0
+  → (accepted : Bool) × (ct : List ℕ) × (k : List ℕ) × (length ct ≡ 1568) × (length k ≡ 32)
+    × (r ≡ server_respond key dh accepted ct k)
+server_respond-existential key dh ek m r h =
+  let le = encaps-lengths ek m in
+  (Encaps_KeyCheck ML_KEM_1024 ek, (Encaps_internal ML_KEM_1024 ek m).1, (Encaps_internal ML_KEM_1024 ek m).0,
+   le.1, le.0, h)
+
+pub client_finish-existential :
+    (key dh : Option (List ℕ)) (dk ct : List ℕ) (r : Outcome × List ℕ)
+  → r ≡ client_finish key dh (dk_accepted ML_KEM_1024 dk) (Decaps_internal ML_KEM_1024 dk ct)
+  → (accepted : Bool) × (k : List ℕ) × (length k ≡ 32) × (r ≡ client_finish key dh accepted k)
+client_finish-existential key dh dk ct r h =
+  (dk_accepted ML_KEM_1024 dk, Decaps_internal ML_KEM_1024 dk ct, decaps-length dk ct, h)
