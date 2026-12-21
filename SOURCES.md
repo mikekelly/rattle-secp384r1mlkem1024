@@ -23,7 +23,7 @@ each matches the hash that the component repository records.
   b88c4b206254, `ML-KEM/modulus/ML-KEM-1024.txt.gz`, with `/` written as `-` (by way of
   rattle-mlkem). CC0 1.0. `testdata/cctv/PROVENANCE.md` is our note on it; CCTV's README is
   not copied.
-- The standards, read and cited (with short quotations) in `README.md` and `docs/DESIGN.md`,
+- The standards, read and cited (with short quotations) in `README.md` and the files of `docs/`,
   and not in this repository: RFC 10024, RFC 9954 and RFC 9846, from
   https://www.rfc-editor.org/rfc/rfcNNNN.txt, and FIPS 203, from
   https://nvlpubs.nist.gov/nistpubs/fips/nist.fips.203.pdf, all fetched on 20 December 2026.

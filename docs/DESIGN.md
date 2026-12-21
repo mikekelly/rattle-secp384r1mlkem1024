@@ -122,7 +122,7 @@ threat model (`rattle/docs/THREAT_MODEL_DETAILS.md`, "What isn't claimed") says 
 generator turns it into a goal. Moving each slice into a helper whose contract states it would
 make it one. That the calls receive those arrays, and that their outputs are what reaches
 `combine`, is by inspection of each body, a few lines long, and by the tests (planted bug 5 in
-the README inverts `accepted` there, and passes the proofs).
+[CLAIMS.md](CLAIMS.md#planted-bugs) inverts `accepted` there, and passes the proofs).
 
 ### When rattle-mlkem has functional contracts
 
@@ -286,7 +286,7 @@ from `client_finish` (proved: the specification's other cases; not tested, since
 buffers start at zero and on a failure it prints only the outcome and the alert, not the
 buffers). So a caller that ignored the
 outcome would get zeros, not a secret or a partial share. The temporaries are a different
-matter (see the README's deployment notes).
+matter (see the [deployment notes](USAGE.md#deployment-notes)).
 
 ## Randomness: RFC 9954 §2 and §3.2, FIPS 203 §3.3
 
@@ -310,7 +310,7 @@ requirements can be enforced by a function of its inputs, and the code leaves co
 secrets on its stack. So this library, like rattle-mlkem and rattle-p384, is a component for
 building a module, which must draw the randomness and destroy the intermediates; it is not a
 module itself. RFC 10024 §5 notes that for this group FIPS requires the ECDHE implementation,
-which comes first, to be certified, not the ML-KEM one. The README's deployment notes state
+which comes first, to be certified, not the ML-KEM one. The [deployment notes](USAGE.md#deployment-notes) state
 these requirements for callers.
 
 ## Side channels: RFC 10024 §6

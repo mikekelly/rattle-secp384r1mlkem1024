@@ -30,7 +30,7 @@ Test vectors (SOURCES.md gives URLs, commits and hashes)
     is our own note on it, with a link to CCTV's README, which is not copied.
 
 Standards
-  README.md and docs/DESIGN.md cite RFC 10024, RFC 9954 and RFC 9846, with short quotations,
+  README.md and the files of docs/ cite RFC 10024, RFC 9954 and RFC 9846, with short quotations,
   each Copyright (c) the IETF Trust and the persons identified as its authors, under the IETF
   Trust's Legal Provisions Relating to IETF Documents (https://trustee.ietf.org/license-info).
   They also cite FIPS 203 (NIST, August 2024).
