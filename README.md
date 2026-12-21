@@ -72,13 +72,11 @@ Rattle publishes no binaries, so build its compiler from source. Clone
 It takes hours. Its build is reproducible, so `../rattle/rattle/build/rattle` should have
 SHA-256 `f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0`. Bazel fetches
 [rattle-p384](https://github.com/mikekelly/rattle-p384) (at `86aa436`),
-[rattle-sha3](https://github.com/mikekelly/rattle-sha3) (at `74185fa`) and
+[rattle-sha3](https://github.com/mikekelly/rattle-sha3) (at `74185fa`),
 [rattle-sha2](https://github.com/mikekelly/rattle-sha2) (at `917a2f2`, which rattle-p384's ECDSA
-uses) itself, at the commits pinned in `MODULE.bazel`. This development state takes
-[rattle-mlkem](https://github.com/mikekelly/rattle-mlkem) from a checkout beside this one,
-`../rattle-mlkem-roadmap`, at commit `fbf0383` (whose public functions are proved against its
-FIPS 203 twin), by a `local_path_override`; that becomes a pinned commit on GitHub when it is
-published.
+uses) and [rattle-mlkem](https://github.com/mikekelly/rattle-mlkem) (at `fbf0383`, on its branch
+`roadmap`, whose public functions are proved against its FIPS 203 twin) itself, at the commits
+pinned in `MODULE.bazel`.
 
 Then, with [Bazelisk](https://github.com/bazelbuild/bazelisk) as `bazel`:
 
