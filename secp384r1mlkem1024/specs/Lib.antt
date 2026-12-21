@@ -6,14 +6,18 @@
 -- validation, or a result at infinity). The functions below take those Options as parameters,
 -- so the contracts can apply them to rattle-p384's specification (`public_key_rcb`, `ecdh_rcb`)
 -- unconditionally, and to its twin (`public_key`, `ecdh`) given its hypothesis `RcbLaws`.
--- ML-KEM-1024 has no functional contract yet, so what it gives is a parameter here too: each
--- function says what the hybrid makes of whatever ML-KEM-1024 gave.
+-- What ML-KEM-1024 gives is a parameter of these functions too: each says what the hybrid makes
+-- of whatever ML-KEM-1024 gave, as the contracts of src/combine.rt state it. The functions
+-- `client_share_of`, `server_respond_of` and `client_finish_of`, at the end, apply them to
+-- ML-KEM-1024's values in rattle-mlkem's FIPS 203 twin, as the contracts of src/lib.rt state it.
 
 pub mod Lemmas
 
-from RattleGenerated.Prelude use Bool, List, cond, ℕ, ◌++◌, ◌≡◌
+from RattleGenerated.Prelude use Bool, List, cond, drop, take, ℕ, ◌++◌, ◌≡◌
 from native.List use replicate
 from std.Option use Option, none, some
+from Rattle.fips203.specs.Fips203 use Decaps_internal, Encaps_KeyCheck, Encaps_internal, KeyGen_internal, ML_KEM_1024
+from Rattle.mlkem.specs use dk_accepted
 from Rattle.secp384r1mlkem1024.types use
     InvalidDecapsulationKey, InvalidEcdhSecret, InvalidEcdhShare, InvalidEncapsulationKey, Outcome,
     Success
@@ -65,3 +69,42 @@ alert InvalidEcdhSecret = some 80
 alert InvalidEcdhShare = some 47
 alert InvalidEncapsulationKey = some 47
 alert InvalidDecapsulationKey = some 80
+
+-- ML-KEM-1024's key pair (ek, dk) from the 64-byte seed d ‖ z: FIPS 203's
+-- ML-KEM.KeyGen_internal(d, z), in rattle-mlkem's FIPS 203 twin.
+abbrev pub mlkem_keys : List ℕ → List ℕ × List ℕ
+mlkem_keys seed = KeyGen_internal ML_KEM_1024 (take 32 seed) (drop 32 seed)
+
+-- What the three exchange functions give, as functions of their inputs: the functions above,
+-- with P-384's public key and ECDH as parameters (rattle-p384's specification of its code in the
+-- contracts' clauses `value`, its twin in the clauses `twin`), and ML-KEM-1024 by the FIPS 203
+-- twin.
+
+-- `client_share(mlkem_seed, d)`: the key pair from the seed.
+abbrev pub client_share_of :
+    (List ℕ → Option (List ℕ)) → List ℕ → List ℕ → Outcome × List ℕ × List ℕ
+client_share_of public_key seed d = client_share (public_key d) (mlkem_keys seed).0 (mlkem_keys seed).1 d
+
+-- `server_respond(share, m, y)`: the client's encapsulation key ek is the share after its
+-- 97-byte point; the verdict on it is FIPS 203 §7.2's check, and the secret and ciphertext are
+-- ML-KEM.Encaps_internal(ek, m) = (K, c).
+abbrev pub server_respond_of :
+    (List ℕ → Option (List ℕ)) → (List ℕ → List ℕ → Option (List ℕ)) → List ℕ → List ℕ → List ℕ
+  → Outcome × List ℕ × List ℕ
+server_respond_of public_key ecdh share m y =
+  server_respond (public_key y) (ecdh y (take 97 share))
+    (Encaps_KeyCheck ML_KEM_1024 (drop 97 share))
+    (Encaps_internal ML_KEM_1024 (drop 97 share) m).1
+    (Encaps_internal ML_KEM_1024 (drop 97 share) m).0
+
+-- `client_finish(private, server_share)`: d is the first 48 bytes of what the client kept and dk
+-- the rest; the verdict on dk is rattle-mlkem's import (`dk_accepted`: FIPS 203 §7.3's hash
+-- check, and the modulus check on ŝ and t̂), and the secret is ML-KEM.Decaps_internal(dk, c), c
+-- being the server's share after its 97-byte point.
+abbrev pub client_finish_of :
+    (List ℕ → Option (List ℕ)) → (List ℕ → List ℕ → Option (List ℕ)) → List ℕ → List ℕ
+  → Outcome × List ℕ
+client_finish_of public_key ecdh private server_share =
+  client_finish (public_key (take 48 private)) (ecdh (take 48 private) (take 97 server_share))
+    (dk_accepted ML_KEM_1024 (drop 48 private))
+    (Decaps_internal ML_KEM_1024 (drop 48 private) (drop 97 server_share))

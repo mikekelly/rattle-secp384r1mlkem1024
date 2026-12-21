@@ -17,9 +17,10 @@
 //! Each of the three exchange functions first calls ML-KEM-1024 and passes what it gave to
 //! `combine`, whose functions do the rest and have contracts that say exactly what they write
 //! in terms of those values. The contracts here state every output and the outcome as functions
-//! of the inputs: ML-KEM-1024's parts by rattle-mlkem's FIPS 203 twin (`fips`, its
-//! fips203/specs/Fips203.antt), against which rattle-mlkem proves its functions, and with its
-//! stricter import of a decapsulation key, `dk_accepted`. Each states the P-384 parts twice:
+//! of the inputs (`specs.client_share_of`, `specs.server_respond_of`, `specs.client_finish_of`):
+//! ML-KEM-1024's parts by rattle-mlkem's FIPS 203 twin (its fips203/specs/Fips203.antt),
+//! against which rattle-mlkem proves its functions, and with its stricter import of a
+//! decapsulation key, `dk_accepted`. Each states the P-384 parts twice:
 //! unconditionally, by rattle-p384's specification of its code (`public_key_rcb`, `ecdh_rcb`),
 //! in the clause `value`, and by its P-384 twin given `RcbLaws` (rattle-p384's
 //! p384/lemmas/Twin.antt), in the clause `twin`: that the RCB formulas, as transcribed there, on
@@ -37,8 +38,6 @@
 ghost { use Rattle.p384spec.specs.P384 as twin };
 ghost { from Rattle.p384.specs.Ecdh use ecdh_rcb, public_key_rcb };
 ghost { from Rattle.p384.specs.Lemmas.Twin use RcbLaws };
-ghost { use Rattle.fips203.specs.Fips203 as fips };
-ghost { from Rattle.mlkem.specs use dk_accepted };
 
 mod combine;
 
@@ -111,18 +110,10 @@ fn decapsulation_key(private: &[u8; 3216], dk: &mut [u8; 3168])
 /// ML-KEM.KeyGen_internal). `InvalidEcdhSecret`, with both all zero, if d is refused.
 pub fn client_share(mlkem_seed: &[u8; 64], ecdh_secret: &[u8; 48], share: &mut [u8; 1665], private: &mut [u8; 3216]) -> Outcome
     ensures value {
-        (result, share.new, private.new)
-        ≡ specs.client_share (public_key_rcb ecdh_secret.now)
-            (fips.KeyGen_internal fips.ML_KEM_1024 (take 32 mlkem_seed.now) (drop 32 mlkem_seed.now)).0
-            (fips.KeyGen_internal fips.ML_KEM_1024 (take 32 mlkem_seed.now) (drop 32 mlkem_seed.now)).1
-            ecdh_secret.now
+        (result, share.new, private.new) ≡ specs.client_share_of public_key_rcb mlkem_seed.now ecdh_secret.now
     }
     ensures twin {
-        RcbLaws → (result, share.new, private.new)
-        ≡ specs.client_share (twin.public_key ecdh_secret.now)
-            (fips.KeyGen_internal fips.ML_KEM_1024 (take 32 mlkem_seed.now) (drop 32 mlkem_seed.now)).0
-            (fips.KeyGen_internal fips.ML_KEM_1024 (take 32 mlkem_seed.now) (drop 32 mlkem_seed.now)).1
-            ecdh_secret.now
+        RcbLaws → (result, share.new, private.new) ≡ specs.client_share_of twin.public_key mlkem_seed.now ecdh_secret.now
     }
 {
     let mut ek = [0u8; 1568];
@@ -140,19 +131,11 @@ pub fn client_share(mlkem_seed: &[u8; 64], ecdh_secret: &[u8; 48], share: &mut [
 pub fn server_respond(client_share: &[u8; 1665], m: &[u8; 32], ecdh_secret: &[u8; 48], server_share: &mut [u8; 1665], shared: &mut [u8; 80]) -> Outcome
     ensures value {
         (result, server_share.new, shared.new)
-        ≡ specs.server_respond (public_key_rcb ecdh_secret.now)
-            (ecdh_rcb ecdh_secret.now (take 97 client_share.now))
-            (fips.Encaps_KeyCheck fips.ML_KEM_1024 (drop 97 client_share.now))
-            (fips.Encaps_internal fips.ML_KEM_1024 (drop 97 client_share.now) m.now).1
-            (fips.Encaps_internal fips.ML_KEM_1024 (drop 97 client_share.now) m.now).0
+        ≡ specs.server_respond_of public_key_rcb ecdh_rcb client_share.now m.now ecdh_secret.now
     }
     ensures twin {
         RcbLaws → (result, server_share.new, shared.new)
-        ≡ specs.server_respond (twin.public_key ecdh_secret.now)
-            (twin.ecdh ecdh_secret.now (take 97 client_share.now))
-            (fips.Encaps_KeyCheck fips.ML_KEM_1024 (drop 97 client_share.now))
-            (fips.Encaps_internal fips.ML_KEM_1024 (drop 97 client_share.now) m.now).1
-            (fips.Encaps_internal fips.ML_KEM_1024 (drop 97 client_share.now) m.now).0
+        ≡ specs.server_respond_of twin.public_key twin.ecdh client_share.now m.now ecdh_secret.now
     }
 {
     let mut ek = [0u8; 1568];
@@ -172,18 +155,10 @@ pub fn server_respond(client_share: &[u8; 1665], m: &[u8; 32], ecdh_secret: &[u8
 /// `InvalidEcdhShare` or `InvalidDecapsulationKey`, with `shared` all zero.
 pub fn client_finish(private: &[u8; 3216], server_share: &[u8; 1665], shared: &mut [u8; 80]) -> Outcome
     ensures value {
-        (result, shared.new)
-        ≡ specs.client_finish (public_key_rcb (take 48 private.now))
-            (ecdh_rcb (take 48 private.now) (take 97 server_share.now))
-            (dk_accepted fips.ML_KEM_1024 (drop 48 private.now))
-            (fips.Decaps_internal fips.ML_KEM_1024 (drop 48 private.now) (drop 97 server_share.now))
+        (result, shared.new) ≡ specs.client_finish_of public_key_rcb ecdh_rcb private.now server_share.now
     }
     ensures twin {
-        RcbLaws → (result, shared.new)
-        ≡ specs.client_finish (twin.public_key (take 48 private.now))
-            (twin.ecdh (take 48 private.now) (take 97 server_share.now))
-            (dk_accepted fips.ML_KEM_1024 (drop 48 private.now))
-            (fips.Decaps_internal fips.ML_KEM_1024 (drop 48 private.now) (drop 97 server_share.now))
+        RcbLaws → (result, shared.new) ≡ specs.client_finish_of twin.public_key twin.ecdh private.now server_share.now
     }
 {
     let mut dk = [0u8; 3168];
