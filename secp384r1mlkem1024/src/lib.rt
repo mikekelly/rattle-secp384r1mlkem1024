@@ -20,15 +20,11 @@
 //! of the inputs (`specs.client_share_of`, `specs.server_respond_of`, `specs.client_finish_of`):
 //! ML-KEM-1024's parts by rattle-mlkem's FIPS 203 twin (its fips203/specs/Fips203.antt),
 //! against which rattle-mlkem proves its functions, and with its stricter import of a
-//! decapsulation key, `dk_accepted`. Each states the P-384 parts twice:
-//! unconditionally, by rattle-p384's specification of its code (`public_key_rcb`, `ecdh_rcb`),
-//! in the clause `value`, and by its P-384 twin given `RcbLaws` (rattle-p384's
-//! p384/lemmas/Twin.antt), in the clause `twin`: that the RCB formulas, as transcribed there, on
-//! coordinates below p, compute the twin's affine group law, in its representation, with
-//! coordinates below p, and that the sum is a point of the curve. That asks more than the RCB
-//! paper's completeness theorem, and rattle-p384 does not prove it. The twin computes dQ by a
-//! 4-bit window, which is SEC 1's dQ given `GroupLaws` (closure and associativity of the affine
-//! addition), which rattle-p384 does not prove either and no clause here assumes.
+//! decapsulation key, `dk_accepted`. The `value` clauses use rattle-p384's
+//! specification of its code (`public_key_rcb`, `ecdh_rcb`). The `affine` clauses use its
+//! P-384 twin directly. They discharge the `RcbLaws` premise of the older `twin` clauses via
+//! rattle-p384's own `affine` contracts. Its `group-laws` also proves that the twin's 4-bit
+//! window computes SEC 1's dQ for points on the curve and 384-bit scalars.
 //!
 //! What the three give together, an honest exchange, is in lemmas/Exchange.antt.
 
@@ -57,9 +53,8 @@ pub const CLIENT_PRIVATE_SIZE: usize = 3216;
 pub enum Outcome {
     /// The outputs are written.
     Success,
-    /// The party's own P-384 secret is refused: not in [1, n − 1] (or, as rattle-p384's
-    /// contract has it, its public key is the point at infinity, which no such secret gives,
-    /// though that is not proved). From `client_share`, draw a new secret; from
+    /// The party's own P-384 secret is refused: not in [1, n − 1].
+    /// From `client_share`, draw a new secret; from
     /// `server_respond` or `client_finish`, the party's state is damaged (internal_error).
     InvalidEcdhSecret,
     /// The peer's P-384 point fails validation (not 04 ‖ x ‖ y, a coordinate not below p, or
@@ -115,6 +110,9 @@ pub fn client_share(mlkem_seed: &[u8; 64], ecdh_secret: &[u8; 48], share: &mut [
     ensures twin {
         RcbLaws → (result, share.new, private.new) ≡ specs.client_share_of twin.public_key mlkem_seed.now ecdh_secret.now
     }
+    ensures affine {
+        (result, share.new, private.new) ≡ specs.client_share_of twin.public_key mlkem_seed.now ecdh_secret.now
+    }
 {
     let mut ek = [0u8; 1568];
     let mut dk = [0u8; 3168];
@@ -135,6 +133,10 @@ pub fn server_respond(client_share: &[u8; 1665], m: &[u8; 32], ecdh_secret: &[u8
     }
     ensures twin {
         RcbLaws → (result, server_share.new, shared.new)
+        ≡ specs.server_respond_of twin.public_key twin.ecdh client_share.now m.now ecdh_secret.now
+    }
+    ensures affine {
+        (result, server_share.new, shared.new)
         ≡ specs.server_respond_of twin.public_key twin.ecdh client_share.now m.now ecdh_secret.now
     }
 {
@@ -159,6 +161,9 @@ pub fn client_finish(private: &[u8; 3216], server_share: &[u8; 1665], shared: &m
     }
     ensures twin {
         RcbLaws → (result, shared.new) ≡ specs.client_finish_of twin.public_key twin.ecdh private.now server_share.now
+    }
+    ensures affine {
+        (result, shared.new) ≡ specs.client_finish_of twin.public_key twin.ecdh private.now server_share.now
     }
 {
     let mut dk = [0u8; 3168];

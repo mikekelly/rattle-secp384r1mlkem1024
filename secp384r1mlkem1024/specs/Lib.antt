@@ -5,7 +5,7 @@
 -- Option, none when they refuse (a private key d not in [1, n - 1], a peer's point that fails
 -- validation, or a result at infinity). The functions below take those Options as parameters,
 -- so the contracts can apply them to rattle-p384's specification (`public_key_rcb`, `ecdh_rcb`)
--- unconditionally, and to its twin (`public_key`, `ecdh`) given its hypothesis `RcbLaws`.
+-- and to its twin (`public_key`, `ecdh`), both unconditionally.
 -- What ML-KEM-1024 gives is a parameter of these functions too: each says what the hybrid makes
 -- of whatever ML-KEM-1024 gave, as the contracts of src/combine.rt state it. The functions
 -- `client_share_of`, `server_respond_of` and `client_finish_of`, at the end, apply them to

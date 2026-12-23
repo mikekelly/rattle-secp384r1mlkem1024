@@ -23,11 +23,11 @@ git_override(
     remote = "https://github.com/mikekelly/rattle-mlkem.git",
 )
 
-# rattle-p384 from GitHub, at the published commit of its main branch.
+# rattle-p384 from GitHub, with proofs of RcbLaws and GroupLaws and unconditional affine clauses.
 bazel_dep(name = "rattle_p384")
 git_override(
     module_name = "rattle_p384",
-    commit = "86aa436ab98bb17e439175556b90ce2774a7024c",
+    commit = "32cf15836bdecb335224cd28ae69063468d3188a",
     remote = "https://github.com/mikekelly/rattle-p384.git",
 )
 

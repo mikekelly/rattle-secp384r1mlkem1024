@@ -1,8 +1,8 @@
 //! The hybrid's own steps. Each function is the rest of the exchange function of the same name
 //! after its call into ML-KEM-1024, which passes that call's outputs here unchanged; the
 //! contracts say exactly what is written in terms of those outputs. P-384 has functional
-//! contracts, so its values are stated, by rattle-p384's specification of its code and, given
-//! `RcbLaws`, by its P-384 twin.
+//! contracts, so its values are stated, by rattle-p384's specification of its code and
+//! by its P-384 twin. The `affine` clauses use rattle-p384's own unconditional clauses.
 
 use crate::Outcome;
 
@@ -18,6 +18,10 @@ pub fn client_share(ek: &[u8; 1568], dk: &[u8; 3168], ecdh_secret: &[u8; 48], sh
     }
     ensures twin {
         RcbLaws → (result, share.new, private.new)
+        ≡ specs.client_share (twin.public_key ecdh_secret.now) ek.now dk.now ecdh_secret.now
+    }
+    ensures affine {
+        (result, share.new, private.new)
         ≡ specs.client_share (twin.public_key ecdh_secret.now) ek.now dk.now ecdh_secret.now
     }
 {
@@ -46,6 +50,11 @@ pub fn server_respond(accepted: bool, ct: &[u8; 1568], k: &[u8; 32], client_shar
     }
     ensures twin {
         RcbLaws → (result, server_share.new, shared.new)
+        ≡ specs.server_respond (twin.public_key ecdh_secret.now)
+            (twin.ecdh ecdh_secret.now (take 97 client_share.now)) accepted ct.now k.now
+    }
+    ensures affine {
+        (result, server_share.new, shared.new)
         ≡ specs.server_respond (twin.public_key ecdh_secret.now)
             (twin.ecdh ecdh_secret.now (take 97 client_share.now)) accepted ct.now k.now
     }
@@ -89,6 +98,11 @@ pub fn client_finish(accepted: bool, k: &[u8; 32], private: &[u8; 3216], server_
     }
     ensures twin {
         RcbLaws → (result, shared.new)
+        ≡ specs.client_finish (twin.public_key (take 48 private.now))
+            (twin.ecdh (take 48 private.now) (take 97 server_share.now)) accepted k.now
+    }
+    ensures affine {
+        (result, shared.new)
         ≡ specs.client_finish (twin.public_key (take 48 private.now))
             (twin.ecdh (take 48 private.now) (take 97 server_share.now)) accepted k.now
     }
