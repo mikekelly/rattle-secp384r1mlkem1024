@@ -5,10 +5,11 @@
 -- The contracts state each result as `specs.client_share_of`, `specs.server_respond_of` or
 -- `specs.client_finish_of` of the inputs, with P-384's public key and ECDH as parameters:
 -- rattle-p384's specification of its code (`public_key_rcb`, `ecdh_rcb`) in the clauses
--- `value`, and its twin (`twin.public_key`, `twin.ecdh`) given `RcbLaws` in the clauses `twin`.
--- The theorems below are about those functions with P-384's two functions as parameters, so
--- each holds of both kinds of clause.
+-- `value`, and its twin (`twin.public_key`, `twin.ecdh`) in the clauses `affine` and `twin`.
+-- The generic theorems apply to either. `honest-affine` uses the twin directly.
 
+use Rattle.p384spec.specs.P384 as twin
+from Rattle.secp384r1mlkem1024.specs.Lemmas.Ecdh use p384-exchange
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use Bool, List, drop, length, refl, take, true, ℕ, ◌++◌, ◌≡◌
 from native.List use drop_left, length-drop, take_left
@@ -73,12 +74,8 @@ honest-exchange public_key ecdh seed d m y q q' z z' ld lq lq' pd py ey ed =
       ∙ ap (λ v. client_finish (some q) (some z') v (Decaps_internal ML_KEM_1024 dk c)) acc in
   (client, server, finish)
 
--- The two sides of an honest exchange derive the same secret given two facts that are not this
--- code's: that their ECDH halves agree, Z' = Z, which is P-384's (it rests on the group laws,
--- which rattle-p384 does not prove), and that the client's decapsulation of the server's
--- ciphertext gives the server's secret, Decaps_internal(dk, c) = K, which is ML-KEM-1024's
--- correctness, a property of the scheme (FIPS 203 bounds the probability that it fails), of
--- which the twin has no theorem.
+-- Agreement for arbitrary public_key and ecdh, given agreement of their ECDH results
+-- and recovery of the encapsulated ML-KEM key by Decaps_internal.
 pub honest-agreement :
     (public_key : List ℕ → Option (List ℕ)) (ecdh : List ℕ → List ℕ → Option (List ℕ))
     (seed d m y q q' z z' : List ℕ)
@@ -105,6 +102,29 @@ honest-agreement public_key ecdh seed d m y q q' z z' ld lq lq' pd py ey ed zz k
     ∙ ap (λ t. t.1) h.2
     ∙ ap₂ (λ a b. a ++ b) zz kk
     ∙ sym (ap (λ t. t.2) answer)
+
+-- The actual affine clauses. Valid P-384 secrets suffice for all three successes
+-- and for identical ECDH bytes. Only full agreement uses ML-KEM recovery.
+pub honest-affine : (seed d m y : List ℕ)
+  → length d ≡ 48 → twin.valid_scalar (twin.os2i d) ≡ true → twin.valid_scalar (twin.os2i y) ≡ true
+  → (q : List ℕ) × (q' : List ℕ) × (z : List ℕ)
+  × (length q ≡ 97) × (length q' ≡ 97) × (length z ≡ 48)
+  × (client_share_of twin.public_key seed d ≡ (Success, q ++ (mlkem_keys seed).0, d ++ (mlkem_keys seed).1))
+  × (server_respond_of twin.public_key twin.ecdh (q ++ (mlkem_keys seed).0) m y
+      ≡ (Success, q' ++ (Encaps_internal ML_KEM_1024 (mlkem_keys seed).0 m).1,
+         z ++ (Encaps_internal ML_KEM_1024 (mlkem_keys seed).0 m).0))
+  × (client_finish_of twin.public_key twin.ecdh (d ++ (mlkem_keys seed).1) (q' ++ (Encaps_internal ML_KEM_1024 (mlkem_keys seed).0 m).1)
+      ≡ (Success, z ++ Decaps_internal ML_KEM_1024 (mlkem_keys seed).1 (Encaps_internal ML_KEM_1024 (mlkem_keys seed).0 m).1))
+  × (Decaps_internal ML_KEM_1024 (mlkem_keys seed).1 (Encaps_internal ML_KEM_1024 (mlkem_keys seed).0 m).1
+     ≡ (Encaps_internal ML_KEM_1024 (mlkem_keys seed).0 m).0
+    → (client_finish_of twin.public_key twin.ecdh (client_share_of twin.public_key seed d).2
+         (server_respond_of twin.public_key twin.ecdh (client_share_of twin.public_key seed d).1 m y).1).1
+      ≡ (server_respond_of twin.public_key twin.ecdh (client_share_of twin.public_key seed d).1 m y).2)
+honest-affine seed d m y ld vd vy =
+  let p = p384-exchange d y vd vy in
+  let h = honest-exchange twin.public_key twin.ecdh seed d m y p.0 p.1 p.2 p.2 ld p.3 p.4 p.6 p.7 p.8 p.9 in
+  (p.0, p.1, p.2, p.3, p.4, p.5, h.0, h.1, h.2,
+   honest-agreement twin.public_key twin.ecdh seed d m y p.0 p.1 p.2 p.2 ld p.3 p.4 p.6 p.7 p.8 p.9 refl)
 
 -- ── The clauses that these replaced ─────────────────────────────────────────────────────
 

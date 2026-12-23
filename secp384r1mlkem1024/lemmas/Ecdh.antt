@@ -1,0 +1,137 @@
+-- P-384 in an honest exchange, with the twin's actual octet strings. Both public keys
+-- decode, and both ECDHs succeed with the same 48 bytes. We need the order of G only,
+-- since both points come from public_key.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    List, cond, inl, inr, length, ltb, refl, true, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌+◌, ◌/◌,
+    ◌<◌, ◌^◌, ◌≡◌, ◌≢◌, ◌≤◌
+from native.Nat use div-add-mod', div-div-eq-div-mul, mod-eq_of_lt, mod-one, mul_comm, pow-suc
+from std.Option use Option, none, some
+from std.Path use ap, ap₂, sym, ◌∙◌
+from Rattle.p384spec.specs.P384 use
+    Gx, Gy, Point, add, affine, decode_point, ecdh, encode_point, fe2os, i2os, infinity, mul,
+    n, on_curve, os2i, p, public_key, valid_scalar, window_mul
+from Rattle.p384spec.specs.Lemmas.Fermat use mul-zero-n
+from Rattle.p384spec.specs.Lemmas.Order use base-point, mul-mul
+from Rattle.p384spec.specs.Lemmas.Window use mul-add, on_curve_point
+from Rattle.p384.specs.Lemmas.Assoc use dG-nonzero-proved, group-laws, nG-proved, window-is-mul-proved
+
+-- The encoded field elements round trip, including leading zeroes.
+width : (k x : ℕ) → length (i2os k x) ≡ k
+width zero x = refl
+width (suc k) x = ap suc (width k x)
+
+read-back : (k x : ℕ) → os2i (i2os k x) ≡ x % 256 ^ k
+read-back zero x = sym (mod-one x)
+read-back (suc k) x =
+    let B = 256 ^ k in
+    let shift : x / B % 256 * B + x % B ≡ x % (B * 256) =
+        omega only (div-add-mod' x B, ap (λ t. t * B) (div-add-mod' (x / B) 256),
+          ap (λ t. t * (B * 256)) (div-div-eq-div-mul x B 256), div-add-mod' x (B * 256)) in
+    ap₂ (λ j r. x / B % 256 * 256 ^ j + r) (width k x) (read-back k x)
+      ∙ shift ∙ ap (λ b. x % b) (sym (pow-suc 256 k))
+
+read-fe : (x : ℕ) → x < p → os2i (fe2os x) ≡ x
+read-fe x hx = read-back 48 x ∙ mod-eq_of_lt {n = x} {m = 256 ^ 48} omega
+
+abbrev validate : ℕ → ℕ → Option Point
+validate x y = cond (ltb x p && ltb y p && on_curve x y) (some (affine x y)) none
+
+round-trip : (x y : ℕ) → on_curve_point (affine x y) → decode_point (encode_point x y) ≡ some (affine x y)
+unfolding decode_point
+round-trip x y h =
+    let ok : (ltb x p && ltb y p && on_curve x y) ≡ true = grind only (h.0, h.1, h.2) in
+    ap₂ validate (read-fe x h.0) (read-fe y h.1) ∙ ap (λ c. cond c (some (affine x y)) none) ok
+
+-- G and its multiples. The scalar in the shared point is the product modulo n.
+abbrev G : Point
+G = affine Gx Gy
+
+multiple-on : (k : ℕ) → on_curve_point (mul k G)
+multiple-on zero = tt
+multiple-on (suc k) = group-laws.closed (mul k G) G (multiple-on k) base-point
+
+mul-inf : (k : ℕ) → mul k infinity ≡ infinity
+mul-inf zero = refl
+mul-inf (suc k) = ap (λ X. add X infinity) (mul-inf k)
+
+reduce : (k : ℕ) → mul k G ≡ mul (k % n) G
+reduce k =
+    let q = k / n in
+    let nq : mul (q * n) G ≡ infinity =
+        mul-mul group-laws G base-point q n ∙ ap (mul q) nG-proved ∙ mul-inf q in
+    ap (λ a. mul a G) (sym (div-add-mod' k n)) ∙ mul-add group-laws G base-point (q * n) (k % n)
+      ∙ ap (λ A. add A (mul (k % n) G)) nq
+
+finite : (k : ℕ) → valid_scalar k ≡ true → mul k G ≢ infinity
+finite k h e =
+    let lo : 1 ≤ k = grind only (h) in
+    let hi : k < n = grind only (h) in
+    dG-nonzero-proved k lo hi (window-is-mul-proved k (omega) G base-point ∙ e)
+
+product-valid : (a b : ℕ) → valid_scalar a ≡ true → valid_scalar b ≡ true → valid_scalar (a * b % n) ≡ true
+product-valid a b ha hb =
+    let al : 1 ≤ a = grind only (ha) in
+    let ah : a < n = grind only (ha) in
+    let bl : 1 ≤ b = grind only (hb) in
+    let bh : b < n = grind only (hb) in
+    let nz : a * b % n ≢ 0 = λ e. elim (mul-zero-n a b e) [ inl u ↦ absurd omega | inr v ↦ absurd omega ] in
+    let pos : 1 ≤ a * b % n = omega only (nz) in
+    let lt : a * b % n < n = omega in
+    grind only (pos, lt)
+
+-- Key generation and the peer's decoding name the very same point.
+abbrev key : Point → Option (List ℕ)
+key A = elim A [ infinity ↦ none | affine x y ↦ some (encode_point x y) ]
+
+encoded : (Q : Point) → on_curve_point Q → Q ≢ infinity
+    → (q : List ℕ) × (length q ≡ 97) × (key Q ≡ some q) × (decode_point q ≡ some Q)
+encoded infinity h ne = absurd (ne refl)
+encoded (affine x y) h ne = (encode_point x y, refl, refl, round-trip x y h)
+
+public : (s : List ℕ) → valid_scalar (os2i s) ≡ true
+    → (q : List ℕ) × (length q ≡ 97) × (public_key s ≡ some q) × (decode_point q ≡ some (mul (os2i s) G))
+unfolding public_key
+public s v =
+    let d = os2i s in
+    let hi : d < n = grind only (v) in
+    let e = encoded (mul d G) (multiple-on d) (finite d v) in
+    (e.0, e.1, ap (λ c. cond c (key (window_mul d G)) none) v
+       ∙ ap key (window-is-mul-proved d (omega) G base-point) ∙ e.2, e.3)
+
+abbrev secret : Point → Option (List ℕ)
+secret A = elim A [ infinity ↦ none | affine x y ↦ some (fe2os x) ]
+
+abbrev shared : ℕ → Option Point → Option (List ℕ)
+shared d peer = elim peer [ none ↦ none | some Q ↦ secret (window_mul d Q) ]
+
+derive : (s q : List ℕ) (b : ℕ) → valid_scalar (os2i s) ≡ true → decode_point q ≡ some (mul b G)
+    → ecdh s q ≡ secret (mul (os2i s * b % n) G)
+unfolding ecdh
+derive s q b v peer =
+    let a = os2i s in
+    let hi : a < n = grind only (v) in
+    ap₂ (λ c Q. cond c (shared a Q) none) v peer
+      ∙ ap secret (window-is-mul-proved a (omega) (mul b G) (multiple-on b)
+        ∙ sym (mul-mul group-laws G base-point a b) ∙ reduce (a * b))
+
+extract : (P : Point) → P ≢ infinity → (z : List ℕ) × (length z ≡ 48) × (secret P ≡ some z)
+extract infinity ne = absurd (ne refl)
+extract (affine x y) ne = (fe2os x, refl, refl)
+
+pub p384-exchange : (d y : List ℕ) → valid_scalar (os2i d) ≡ true → valid_scalar (os2i y) ≡ true
+    → (q : List ℕ) × (q' : List ℕ) × (z : List ℕ)
+      × (length q ≡ 97) × (length q' ≡ 97) × (length z ≡ 48)
+      × (public_key d ≡ some q) × (public_key y ≡ some q')
+      × (ecdh y q ≡ some z) × (ecdh d q' ≡ some z)
+p384-exchange d y vd vy =
+    let c = public d vd in
+    let s = public y vy in
+    let a = os2i d in
+    let b = os2i y in
+    let k = a * b % n in
+    let z = extract (mul k G) (finite k (product-valid a b vd vy)) in
+    (c.0, s.0, z.0, c.1, s.1, z.1, c.2, s.2,
+     derive y c.0 a vy c.3 ∙ ap (λ t. secret (mul (t % n) G)) (mul_comm b a) ∙ z.2,
+     derive d s.0 b vd s.3 ∙ z.2)
