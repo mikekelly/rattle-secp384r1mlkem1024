@@ -60,9 +60,9 @@ combine::client_finish  ensures (result, shared.new)
                                       (ecdh_rcb (take 48 private) (take 97 server_share)) accepted k
 ```
 
-(with `.now` on each argument in the source), and each has a second clause, `twin`, which is
-the same with `RcbLaws →` in front and the twin's `public_key` and `ecdh` in place of
-`public_key_rcb` and `ecdh_rcb`.
+Each argument carries `.now` in the source. These are the `value` clauses. The `affine` clauses
+replace `public_key_rcb` and `ecdh_rcb` with the twin's `public_key` and `ecdh`. The older
+`twin` clauses state the same equations as `affine` with `RcbLaws →` in front.
 
 rattle-mlkem's public functions are proved against its FIPS 203 twin:
 
@@ -75,19 +75,25 @@ decapsulate_1024(dk, ct, secret)     ensures checked: result ≡ dk_accepted fip
 ```
 
 So the three exchange functions state ML-KEM-1024's values and verdicts as the twin's, in the
-same two clauses:
+same three clauses:
 
 ```
 client_share   ensures value { (result, share.new, private.new)
                                ≡ specs.client_share_of public_key_rcb mlkem_seed ecdh_secret }
                ensures twin  { RcbLaws → (result, share.new, private.new)
                                ≡ specs.client_share_of twin.public_key mlkem_seed ecdh_secret }
+               ensures affine { (result, share.new, private.new)
+                                ≡ specs.client_share_of twin.public_key mlkem_seed ecdh_secret }
 server_respond ensures value { (result, server_share.new, shared.new)
                                ≡ specs.server_respond_of public_key_rcb ecdh_rcb client_share m ecdh_secret }
                ensures twin  { RcbLaws → … specs.server_respond_of twin.public_key twin.ecdh … }
+               ensures affine { (result, server_share.new, shared.new)
+                                ≡ specs.server_respond_of twin.public_key twin.ecdh client_share m ecdh_secret }
 client_finish  ensures value { (result, shared.new)
                                ≡ specs.client_finish_of public_key_rcb ecdh_rcb private server_share }
                ensures twin  { RcbLaws → … specs.client_finish_of twin.public_key twin.ecdh … }
+               ensures affine { (result, shared.new)
+                                ≡ specs.client_finish_of twin.public_key twin.ecdh private server_share }
 ```
 
 where `specs/Lib.antt` defines, with P-384's public key and ECDH as parameters pk and dh,
@@ -126,33 +132,18 @@ rattle-mlkem's functions are: its SampleNTT stops after 2^64 steps, as its twin 
 
 ### What the P-384 parts mean: three levels
 
-rattle-p384 states what its functions compute at three levels, and proves the first outright
-and the other two from hypotheses that it does not prove:
+rattle-p384 at `32cf158` proves all three statements.
 
-| Statement | Status |
+| Statement | Proof in rattle-p384 |
 |---|---|
-| `public_key` and `ecdh` compute `public_key_rcb` and `ecdh_rcb`, for every input: the P-384 twin's key generation and ECDH (SP 800-56A's key pair and CDH primitive, SEC 1's encodings, SP 800-186's validation), with the scalar multiple computed as the code computes it, a 4-bit window over the RCB formulas in projective coordinates | Proved, unconditionally |
-| Those are the twin's own `public_key` and `ecdh`, whose scalar multiple is computed by a 4-bit window over the twin's affine group law | Proved, given `RcbLaws` (`p384/lemmas/Twin.antt` there), which is not proved |
-| The twin's 4-bit window computes dQ as SEC 1 §2.2.1 defines it, Q added to itself d times | Proved, given `GroupLaws` (`p384spec/lemmas/Window.antt` there: closure and associativity of the twin's affine addition on points of the curve; the theorem is `window-is-mul`), which is not proved |
+| `public_key` and `ecdh` compute `public_key_rcb` and `ecdh_rcb`, a 4-bit window over the projective RCB formulas | `p384/src/ecdh.rt`, first clauses |
+| These give the twin's `public_key` and `ecdh`, with a window over affine addition | `rcb-laws` in `p384/lemmas/Laws.antt`, applied in `Affine.antt` |
+| For d below 2^384 and Q on the curve, the twin's 4-bit window computes SEC 1 §2.2.1's dQ, Q added to itself d times | `group-laws` and `window-is-mul-proved` in `p384/lemmas/Assoc.antt` |
 
-`RcbLaws` is more than the RCB paper's theorem. Renes, Costello and Batina (EUROCRYPT 2016,
-ePrint 2015/1060) show in §3, from Bosma and Lenstra's Theorem 2, that their addition law is
-complete on curves with no point of order 2, such as P-384, and give its a = −3 form as
-Algorithms 4 and 6. `RcbLaws` asks further that the chains as transcribed in rattle-p384
-compute that law, that their results are in the twin's representation (Z ≠ 0 with X/Z and
-Y/Z the canonical residues of the sum, or (0 : Y : 0) with Y ≠ 0 for the point at infinity),
-that every coordinate is below p, and that the sum is a point of the curve, which is closure
-of the group law. rattle-p384's evidence is 815 inputs on which both forms give the same
-answers and 14 instances of the hypothesis's conclusion, all by `refl`, and an independent
-review's checks outside AnTT; that is evidence, not proof.
-
-The contracts of `combine` and of the three exchange functions each have two clauses: a
-`value` clause, with `public_key_rcb` and `ecdh_rcb`, which holds unconditionally, and a `twin`
-clause, `RcbLaws → …` with the twin's `public_key` and `ecdh`, which holds if `RcbLaws` does.
-(`alert`'s contract is one clause.) No clause here assumes `GroupLaws`: it matters only to read
-the twin's answer as SEC 1's dQ. So wherever this repository says that the P-384 parts are
-SP 800-56A's, it means the `twin` clause, and, for the scalar multiple to be SEC 1's dQ,
-`GroupLaws` too.
+`RcbLaws` covers the formulas as transcribed, the representation of their results, bounds
+on every coordinate and closure. `GroupLaws` covers closure and associativity of affine
+addition on curve points. The `affine` clauses of `combine` use the corresponding clauses of
+rattle-p384's functions, so the public exchange functions give the twin's answer directly.
 
 The helpers `mlkem_part` and `decapsulation_key` copy the ML-KEM-1024 parts out of the inputs,
 and their contracts state which bytes: `part.new ≡ drop 97 share.now` (the client's
@@ -166,7 +157,7 @@ theorem; a helper's contract is.
 
 The contracts state each function alone. `lemmas/Exchange.antt` composes their right sides,
 `client_share_of`, `server_respond_of` and `client_finish_of`, with P-384's public key and ECDH
-as parameters (so that the theorems hold of the `value` and the `twin` clauses alike), and
+as parameters (so that the theorems hold of all three clauses), and
 proves `honest-exchange`: when P-384 accepts the client's secret d and the server's y, with public keys
 Q and Q' of 97 bytes, and ECDH succeeds on both sides, giving Z to the server and Z' to the
 client, then for every seed and every m
@@ -185,12 +176,18 @@ writes each coefficient mod q and ByteDecode₁₂ reads it back mod q; ek's t̂
 such encodings, and dk's hash is H(ek) by construction.
 
 `honest-agreement` adds that the two secrets are then equal if Z' = Z and
-Decaps_internal(dk, c) = K. Neither is this code's: Z' = Z is P-384's agreement, d(yG) = y(dG),
-which rests on the group laws that rattle-p384 does not prove (`GroupLaws`, and that ECDH of a
-valid secret with a valid public key succeeds); Decaps_internal(dk, c) = K is ML-KEM's
-correctness, a property of the scheme, which fails with a small probability that FIPS 203 gives
-for each parameter set, so it is no theorem for every input, and rattle-mlkem's twin states
-none. The tests check agreement on every exchange that they run, here and against OpenSSL.
+Decaps_internal(dk, c) = K. The generic theorem takes both equalities as inputs.
+ML-KEM recovery can fail with the small probability that FIPS 203 gives for each parameter set.
+
+For the `affine` clauses, `honest-affine` proves P-384 success and agreement. It requires the
+client's d to have length 48 (as fixed by the API) and d and y to be valid scalars. The
+theorem `p384-exchange` in `lemmas/Ecdh.antt` gives public keys and the same 48-byte ECDH
+result on both sides. Encoding and decoding round trip on affine curve points. The twin's
+two scalar multiplications give d(yG) = y(dG) = ((dy) mod n)G, using the proved group laws
+and nG = O. Since n is prime and both scalars are in [1, n − 1], the reduced product is
+also in that range and its multiple of G is finite. This argument uses only points produced
+by key generation. For the full 80 bytes, `honest-affine` still takes ML-KEM recovery as a
+premise. The tests check agreement on every exchange that they run, here and against OpenSSL.
 
 ## RFC 10024 §4.1, the client's share
 
@@ -202,8 +199,8 @@ notes is reversed, for historical reasons.
 RFC 9846 §4.3.8.2 encodes the point as the octet 4 followed by x and y, each in 48 octets,
 big-endian, padded with zeros. rattle-p384's `public_key` writes exactly that (SEC 1's encoding,
 in its twin). `client_share(mlkem_seed, ecdh_secret, share, private)`: on `Success`, the
-public contract says `share.new ≡ q ++ ek` with `public_key_rcb ecdh_secret ≡ some q` (or the
-twin's `public_key`, given `RcbLaws`), for `ek` the encapsulation key of
+public contract says `share.new ≡ q ++ ek` with `public_key_rcb ecdh_secret ≡ some q` (equivalently,
+the twin's `public_key`), for `ek` the encapsulation key of
 `fips.KeyGen_internal fips.ML_KEM_1024 (take 32 mlkem_seed) (drop 32 mlkem_seed)`, 1568 bytes.
 Planted bugs 1 and 4 put the server's share and the shared secret in X25519MLKEM768's order;
 each fails the build.
@@ -300,7 +297,7 @@ encoding), as its specification's `decode_point` says, and returns false if any 
 does if the result is the point at infinity. `combine` then returns `InvalidEcdhShare`, and
 `alert(InvalidEcdhShare) ≡ some 47`, illegal_parameter. The public contracts state this
 unconditionally: the outcome is `InvalidEcdhShare` exactly when the party's own secret is
-accepted and `ecdh_rcb` (or, given `RcbLaws`, the twin's `ecdh`) refuses. Planted bug 3, which
+accepted and `ecdh_rcb` (equivalently, the twin's `ecdh`) refuses. Planted bug 3, which
 ignores `ecdh`'s result, fails the build. Tested: Wycheproof's 16 points that fail validation
 (7 with a coordinate of p or more), on each side, and OpenSSL rejects the same 32.
 
@@ -402,12 +399,9 @@ first coefficient of s that is not below q.
   §3.2 allows (for example secp384r1 offered alone, with the same point as in
   SecP384r1MLKEM1024): a caller can pass the same P-384 secret to `client_share` and use
   rattle-p384 for the other group, but nothing here tests that use.
-- `RcbLaws`, the `twin` clauses' premise, and `GroupLaws`, on which reading the twin's window
-  as SEC 1's dQ rests: rattle-p384's to prove. With them, the P-384 premises of
-  `honest-exchange` and `honest-agreement` (that the two secrets are accepted, that ECDH of a
-  valid secret with the other's public key succeeds, and that the two ECDH results agree) could
-  be discharged.
+- ECDH success with every valid peer point. The proof that dG ≠ O for 1 ≤ d < n covers
+  key generation. It does not show that every valid peer point is a multiple of G.
 - ML-KEM's correctness, that decapsulation recovers the encapsulated secret: a property of the
   scheme, which fails with a small probability, and which rattle-mlkem's twin does not state.
-  `honest-agreement` takes it as a premise.
+  `honest-agreement` and the full agreement implication in `honest-affine` take it as a premise.
 - FIPS 140 validation: nothing here establishes module compliance.

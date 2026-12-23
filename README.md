@@ -29,29 +29,25 @@ Read the [claims](docs/CLAIMS.md) before relying on it.
   client's key is FIPS 203 §7.2's check, and the client's on its own key is rattle-mlkem's
   import policy, which is stricter than FIPS 203 §7.3. That the twin is FIPS 203 is
   rattle-mlkem's reviewed claim.
-- **Proved**, unconditionally: the P-384 parts are rattle-p384's specification of its code
-  (`public_key_rcb`, `ecdh_rcb`). **Proved, given `RcbLaws`**, a hypothesis that rattle-p384
-  states and does **not** prove: they are its P-384 twin's key generation and ECDH (SP 800-56A,
-  SEC 1, SP 800-186). Reading the twin's scalar multiple as SEC 1's dQ rests on a second
-  hypothesis, `GroupLaws`, also **not proved**; no clause here assumes it.
+- **Proved** against rattle-p384's P-384 twin. The `affine` clauses give key generation and
+  ECDH without a curve-law hypothesis. rattle-p384 proves that the projective formulas
+  implement the affine law and that the twin's 4-bit window computes SEC 1's dQ for points
+  on the curve and 384-bit scalars.
 - **Proved** (the driver's verdict): the test driver, linked with the libraries, is a whole
   program whose MIR has no undefined behavior for any input and never panics, and whose
   executable refines that MIR, under Rattle's threat model. That executable is the one that the
   tests run.
-- **Proved**, of the contracts: an honest exchange succeeds. When P-384 accepts both secrets and
-  both ECDHs succeed, all three functions return `Success`, for every ML-KEM seed and
-  randomness: the key pair passes the server's check and the client's import. The client's
-  ML-KEM secret is then ML-KEM.Decaps_internal of the server's ciphertext under its key; that
-  it equals the server's is ML-KEM's correctness, a property of the scheme and not of this
-  code, which is **not proved** here, and the ECDH halves' agreement is P-384's, which rests on
-  `GroupLaws`.
+- **Proved** for an honest exchange. With both P-384 scalars in [1, n − 1], all three
+  functions return `Success` for every ML-KEM seed and encapsulation randomness. The peers
+  get the same 48-byte ECDH prefix. Equality of the whole 80-byte secret still depends on
+  ML-KEM decapsulation recovering the encapsulated secret, which can fail.
 - **Tested only**: the driver's parsing and printing.
 - **Tests**: 2,785 known-answer requests assembled from NIST ACVP and CAVP, Wycheproof and
   C2SP CCTV vectors (RFC 10024 publishes none); 2,269 interoperability checks against OpenSSL
   3.5.5's SecP384r1MLKEM1024, both ways; 144 malformed requests to the driver; and the same
   2,785 requests with the outputs filled first, to see every failure leave them zero. All pass.
-  The key exchange alone is tested: no TLS handshake, alert or key schedule runs. Every one of
-  the thirteen planted bugs (`tools/plant_bugs.py`) fails the build.
+  The tests cover the key exchange alone. The proof checks refused all 13 original
+  [planted bugs](docs/CLAIMS.md#planted-bugs) and the three new ones in separate runs.
 - **Not claimed**: that the code runs in constant time.
 
 The exact statements, with each qualification, are in [docs/CLAIMS.md](docs/CLAIMS.md).
@@ -71,11 +67,11 @@ Rattle publishes no binaries, so build its compiler from source. Clone
 
 It takes hours. Its build is reproducible, so `../rattle/rattle/build/rattle` should have
 SHA-256 `f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0`. Bazel fetches
-[rattle-p384](https://github.com/mikekelly/rattle-p384) (at `86aa436`),
+[rattle-p384](https://github.com/mikekelly/rattle-p384) (at `32cf158`),
 [rattle-sha3](https://github.com/mikekelly/rattle-sha3) (at `74185fa`),
 [rattle-sha2](https://github.com/mikekelly/rattle-sha2) (at `917a2f2`, which rattle-p384's ECDSA
-uses) and [rattle-mlkem](https://github.com/mikekelly/rattle-mlkem) (at `fbf0383`, on its branch
-`roadmap`, whose public functions are proved against its FIPS 203 twin) itself, at the commits
+uses) and [rattle-mlkem](https://github.com/mikekelly/rattle-mlkem) (at `fbf0383`,
+whose public functions are proved against its FIPS 203 twin) itself, at the commits
 pinned in `MODULE.bazel`.
 
 Then, with [Bazelisk](https://github.com/bazelbuild/bazelisk) as `bazel`:
@@ -140,7 +136,8 @@ states and shared secrets by design; its line protocol is described at the head 
 
 | Document | Contents |
 |---|---|
-| [docs/CLAIMS.md](docs/CLAIMS.md) | [What is proved](docs/CLAIMS.md#what-is-proved), with the full table of claims and the hypotheses `RcbLaws` and `GroupLaws`; [the tests](docs/CLAIMS.md#the-tests), with their counts; the [planted bugs](docs/CLAIMS.md#planted-bugs); and [what to trust](docs/CLAIMS.md#what-to-trust) |
+| [docs/CLAIMS.md](docs/CLAIMS.md) | [What is proved](docs/CLAIMS.md#what-is-proved), with the full table of claims and the proofs of `RcbLaws` and `GroupLaws`; [the tests](docs/CLAIMS.md#the-tests), with their counts; the [planted bugs](docs/CLAIMS.md#planted-bugs); and [what to trust](docs/CLAIMS.md#what-to-trust) |
+| [docs/PROOFS.md](docs/PROOFS.md) | Reproducing the P-384 and hybrid exchange proofs and their mutation checks |
 | [docs/USAGE.md](docs/USAGE.md) | The API, the outcomes and their TLS alerts, and the deployment notes |
 | [docs/DESIGN.md](docs/DESIGN.md) | RFC 10024 (and RFC 9954, RFC 9846 and FIPS 203), requirement by requirement, against the code, with the contracts in full |
 | [SOURCES.md](SOURCES.md) | The test vectors and the standards: URLs, commits and hashes |
@@ -153,7 +150,7 @@ states and shared secrets by design; its line protocol is described at the head 
 | `secp384r1mlkem1024/src/lib.rt` | The public API, its contracts, and the calls into ML-KEM-1024 |
 | `secp384r1mlkem1024/src/combine.rt` | The rest of each function: P-384, the checks, the layout; with exact contracts |
 | `secp384r1mlkem1024/specs/Lib.antt` | What the contracts cite: RFC 10024 §4's outputs and outcomes, as functions of P-384's results and ML-KEM-1024's outputs, those functions of the inputs (by P-384's functions and the FIPS 203 twin), and the alert of each outcome |
-| `secp384r1mlkem1024/lemmas/` | Theorems about the contracts: an honest exchange succeeds (`Exchange.antt`), and the facts about the FIPS 203 twin that it uses (`Mlkem.antt`) |
+| `secp384r1mlkem1024/lemmas/` | An honest exchange (`Exchange.antt`) and the facts it uses about the P-384 and FIPS 203 twins (`Ecdh.antt`, `Mlkem.antt`) |
 | `secp384r1mlkem1024/proofs/` | The default tactic, which answers every goal |
 | `cli/` | The test driver: a proved program, whose verdict covers the executable that the tests run |
 | `tests/` | The known-answer, OpenSSL, protocol and zeroing tests |

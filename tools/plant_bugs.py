@@ -36,6 +36,8 @@ TARGETS = ["//secp384r1mlkem1024", "//cli:hybridcli"]
 LIB = "secp384r1mlkem1024/src/lib.rt"
 COMBINE = "secp384r1mlkem1024/src/combine.rt"
 SPECS = "secp384r1mlkem1024/specs/Lib.antt"
+ECDH = "secp384r1mlkem1024/lemmas/Ecdh.antt"
+EXCHANGE = "secp384r1mlkem1024/lemmas/Exchange.antt"
 DRIVER = "cli/src/main.rt"
 CLI_BUILD = "cli/BUILD.bazel"
 
@@ -108,6 +110,24 @@ PLANTS = [
          "client_share (some q) ek dk d = (Success, q ++ ek, dk ++ d)", 1)],
      "theorem: client_share keeps dk ‖ d, in the code and in specs/ alike, so that the contracts "
      "hold; client_finish reads d ‖ dk"),
+    ("14-stated-affine-inputs", [
+        (COMBINE, "(twin.public_key ecdh_secret.now) ek.now", "(twin.public_key dk.now) ek.now", 2),
+        (COMBINE, "(take 97 client_share.now)) accepted ct.now", "(take 97 ct.now)) accepted ct.now", 3),
+        (COMBINE, "(take 97 server_share.now)) accepted k.now", "(take 97 private.now)) accepted k.now", 3),
+        (LIB, "client_share_of twin.public_key mlkem_seed.now ecdh_secret.now",
+         "client_share_of twin.public_key mlkem_seed.now mlkem_seed.now", 2),
+        (LIB, "server_respond_of twin.public_key twin.ecdh client_share.now",
+         "server_respond_of twin.public_key twin.ecdh m.now", 2),
+        (LIB, "client_finish_of twin.public_key twin.ecdh private.now server_share.now",
+         "client_finish_of twin.public_key twin.ecdh private.now private.now", 2)],
+     "stated: only the six affine clauses use the wrong private key or peer input"),
+    ("15-stated-ecdh-peer", [
+        (ECDH, "(ecdh d q' ≡ some z)", "(ecdh d q ≡ some z)", 1)],
+     "stated: the client derives the same bytes using its own public key"),
+    ("16-stated-honest-seed", [
+        (EXCHANGE, "client_share_of twin.public_key seed d ≡ (Success, q ++",
+         "client_share_of twin.public_key m d ≡ (Success, q ++", 1)],
+     "stated: the same client share and state result if the seed is replaced with m"),
 ]
 
 ERROR_LINE = re.compile(r"^(error|ERROR)|-->|^\s+goal ")

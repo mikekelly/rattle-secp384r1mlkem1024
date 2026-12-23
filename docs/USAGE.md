@@ -43,7 +43,7 @@ the handshake, with the alert that `alert` gives.
 | Outcome | Returned by | When | Alert (RFC 9846 §6) | RFC 10024 |
 |---|---|---|---|---|
 | `Success` | all three | every component succeeded | none | §4 |
-| `InvalidEcdhSecret` | all three | the party's own P-384 secret is refused: not in [1, n − 1] (or its public key is the point at infinity, which no such secret gives, though that is not proved). From `client_share`, draw a new secret; from the other two, the party's state is damaged | `internal_error` (80) | |
+| `InvalidEcdhSecret` | all three | the party's own P-384 secret is refused: outside [1, n − 1]. From `client_share`, draw a new secret; from the other two, the party's state is damaged | `internal_error` (80) | |
 | `InvalidEcdhShare` | `server_respond`, `client_finish` | the peer's P-384 point fails validation (not 04 ‖ x ‖ y, a coordinate not below p, or not on the curve), or the ECDH result is the point at infinity | `illegal_parameter` (47) | §4.2, §4.3 |
 | `InvalidEncapsulationKey` | `server_respond` | the client's ML-KEM-1024 encapsulation key fails FIPS 203 §7.2's check | `illegal_parameter` (47) | §4.2 |
 | `InvalidDecapsulationKey` | `client_finish` | ML-KEM-1024 rejects the client's own decapsulation key: it fails FIPS 203 §7.3's hash check or, under rattle-mlkem's import policy, which is stricter than FIPS 203, holds a coefficient of s or t not below q. A key that `client_share` made always passes, so the client's state is damaged | `internal_error` (80) | §4.2 |
